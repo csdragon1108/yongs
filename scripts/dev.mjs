@@ -51,9 +51,9 @@ const DB = {
   }
 };
 
-// Build BASE metadata from web/data.js + web/app.js just like scripts/build.mjs
+// Build BASE metadata from web/data.js + web/research.js just like scripts/build.mjs
 const dataJs = fs.readFileSync(path.join(ROOT, 'web/data.js'), 'utf8');
-const appJs = fs.readFileSync(path.join(ROOT, 'web/app.js'), 'utf8');
+const researchJs = fs.readFileSync(path.join(ROOT, 'web/research.js'), 'utf8');
 const BASE = {};
 for (const m of ['kr', 'us']) {
   const { db, market } = vm.runInNewContext(dataJs + ';({db,market})', {
@@ -62,7 +62,7 @@ for (const m of ['kr', 'us']) {
   });
   const list = m === 'us'
     ? Object.keys(db)
-    : JSON.parse(appJs.match(/const listKR=(\[[^\]]+\])/)[1].replaceAll("'", '"'));
+    : JSON.parse(researchJs.match(/const listKR=(\[[^\]]+\])/)[1].replaceAll("'", '"'));
   BASE[m] = {
     list,
     known: Object.fromEntries(

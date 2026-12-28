@@ -12,6 +12,8 @@ async function req(path, data, headers={}){
  return {status:r.status,data:(r.headers.get('content-type')?.includes('json')?await r.json():await r.text())};
 }
 assert.equal((await req('/')).status,200);
+assert.equal((await req('/styles.css')).status,200);
+assert.equal((await req('/research.js')).status,200);
 assert.equal((await req('/backtest-us.html')).status,200);
 assert.equal((await req('/api/snapshot?market=us')).status,401);
 assert.equal((await req('/api/watch',{mode:'import',lists:{}},{...session,Origin:'https://elsewhere.test'})).status,403);

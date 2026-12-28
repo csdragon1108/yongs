@@ -3,8 +3,8 @@ import fs from 'node:fs'
 import vm from 'node:vm'
 const read=f=>fs.readFileSync('web/'+f+'.js','utf8')
 const els={}
-const ctx={assert,URLSearchParams,location:{search:'?market=kr'},localStorage:{getItem(){},setItem(){}},clearTimeout(){},document:{hidden:true,addEventListener(){},getElementById(id){return els[id]??={value:'',replaceChildren(){},setAttribute(){}}}},setTimeout(){}}
-const init=[read('data'),read('business'),read('sync').split('(async()=>')[0],read('app')].join(';\n')
+const ctx={assert,URLSearchParams,location:{search:'?market=kr'},localStorage:{getItem(){},setItem(){}},clearTimeout(){},document:{hidden:true,documentElement:{setAttribute(){},getAttribute(){return 'light'}},addEventListener(){},getElementById(id){return els[id]??={value:'',children:[],replaceChildren(){},setAttribute(){}}}},setTimeout(){}}
+const init=[read('data'),read('business'),read('research'),read('sync').split('(async()=>')[0],read('app')].join(';\n')
 vm.runInNewContext(init+`;
 const priorBars=Array.from({length:30},()=>({h:101,c:100,v:100,m20:96,m60:90,prev60:89,pb:.6,ts:75,hi:106}))
 function classify(c,pb,prev60=89){
@@ -29,33 +29,28 @@ for(const pull of [{...bar,c:93,pb:.1},{...bar,c:94,prev60:91},{...bar,c:95,pb:.
 }
 const t='068270',saved=last(t).ts
 assert.equal(Object.keys(positionRules).length,7)
-for(const name of Object.keys(positionRules))assert(positionLegend.includes('>'+name+'</span>'))
-assert(!positionLegend.includes('<button'))
-assert(positionPanel(t).indexOf(positionLegend)>positionPanel(t).indexOf('id="liveDetail"'))
+openGuideModal()
+for(const name of Object.keys(positionRules))assert($('content').innerHTML.includes('<b>'+name+'</b>'))
 const quote={at:'2026-12-16T11:00:00+09:00',status:'OPEN',price:190000,high:218000,low:189500,volume:200000}
 const live=quotePosition(t,quote)
 assert.equal(live.ts,Math.round(live.bar.bb+live.bar.moving+live.bar.ichi))
 assert(live.ts<60&&saved>=60)
 currentPositions.set(t,live)
-assert(mobileSummary(t,last(t)).includes('<span>장중</span>'))
-assert(!mobileSummary(t,last(t)).includes('11:00'))
-assert(liveDetail(t).includes('11:00'))
-assert(liveDetail(t).includes('>장중</strong>'+entryLabel(live)+badge(live)))
-assert(rrPanel(t).includes('>종가</strong>'+entryLabel(last(t))+badge(last(t))))
-assert(positionCell(t,last(t)).includes('<span class="basis">종가 · '+last(t).entry.label+'</span>'))
-render(true)
-assert(positionPanel(t).includes(positionLegend))
-assert(trendCell(t,last(t)).endsWith('<span class="basis">종가 '+saved+'점</span>'))
-assert(liveTrend(t).includes(live.ts+'점'))
+chosen=t;render()
+const cmp=posCompareHTML(t,last(t))
+assert(cmp.includes('11:00'))
+assert(cmp.includes('>장중<'))
+assert(cmp.includes(live.ts+'점'))
+assert(cmp.includes('>종가<'))
+assert(cmp.includes(saved+'점'))
+assert($('list').innerHTML.includes('추세 '+live.ts))
 filter=2;render()
 assert(!shown.includes(t))
-filter=0;sortBy='ts';dir=-1;render()
+filter=0;sortMode=2;render()
 assert(shown.every((x,i)=>!i||trendScore(shown[i-1])>=trendScore(x)))
-currentPositions.clear();render(true)
-assert(positionCell(t,last(t)).includes('<span class="basis">종가</span>'))
+currentPositions.clear();render()
 assert.equal(trendScore(t),saved)
-assert.equal(liveTrend(t),'')
-assert(!rrPanel(t).includes('>장중</strong>'))
-assert(rrPanel(t).includes('>종가</strong>'))
+assert(!posCompareHTML(t,last(t)).includes('>장중<'))
+assert(posCompareHTML(t,last(t)).includes('>종가<'))
 `,ctx)
 console.log('Trend scores, filters, sorting and pullback boundaries passed.')

@@ -1,6 +1,6 @@
 {
   "name": "stockfolio",
-  "version": "51.0.0",
+  "version": "52.0.0",
   "private": true,
   "type": "module",
   "description": "국내·미국 주식 관심종목 분석 및 매매 의사결정 대시보드",

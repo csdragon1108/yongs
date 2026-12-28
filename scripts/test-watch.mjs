@@ -2,14 +2,14 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import vm from 'node:vm'
 const read=f=>fs.readFileSync('web/'+f+'.js','utf8')
-const init=[read('data'),read('business'),read('sync').split('(async()=>')[0],read('app')].join(';\n')
+const init=[read('data'),read('business'),read('research'),read('sync').split('(async()=>')[0],read('app')].join(';\n')
 for(const [m,t] of [['kr','068270'],['us','ZETA']]){
  const els={}
- const ctx={assert,console,t,URLSearchParams,location:{search:'?market='+m+'&ticker='+t},localStorage:{getItem(){},setItem(){}},clearTimeout(){},document:{hidden:true,addEventListener(){},getElementById(id){return els[id]??={value:'',replaceChildren(){},setAttribute(){}}}},setTimeout(){}}
+ const ctx={assert,console,t,URLSearchParams,location:{search:'?market='+m+'&ticker='+t},localStorage:{getItem(){},setItem(){}},clearTimeout(){},document:{hidden:true,documentElement:{setAttribute(){},getAttribute(){return 'light'}},addEventListener(){},getElementById(id){return els[id]??={value:'',children:[],replaceChildren(){},setAttribute(){}}}},setTimeout(){}}
  vm.runInNewContext(init+`;
  assert(isBuyWatch(t))
  assert(!isBuyWatch('UNKNOWN'))
- assert($('list').innerHTML.includes('buyWatch sel'))
+ assert($('list').innerHTML.includes('is-selected is-watch'))
  assert($('list').innerHTML.includes('aria-label="매수 관심"'))
  $('search').value=t
  render()
@@ -24,7 +24,7 @@ for(const [m,t] of [['kr','068270'],['us','ZETA']]){
   currentPositions.set(t,{...base,ts,entry:{...base.entry,label},bar:technical[t].at(-1),basis:'장중',at:'09:42'})
   render(true)
   assert.equal(isBuyWatch(t),yes)
-  assert.equal($('list').innerHTML.includes('buyWatch'),yes)
+  assert.equal($('list').innerHTML.includes('is-watch'),yes)
   assert.equal($('buyWatchCount').textContent,yes?'매수 관심 1개':'매수 관심 0개')
  }
  currentPositions.clear()

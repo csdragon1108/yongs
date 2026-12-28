@@ -1,12 +1,11 @@
-
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import vm from 'node:vm'
 const read=f=>fs.readFileSync('web/'+f+'.js','utf8')
-const init=[read('data'),read('business'),read('heat-data'),read('sync').split('(async()=>')[0],read('app')].join(';\n')
+const init=[read('data'),read('business'),read('heat-data'),read('research'),read('sync').split('(async()=>')[0],read('app')].join(';\n')
 for(const m of ['kr','us']){
  const els={}
- const ctx={assert,console,m,URLSearchParams,location:{search:'?market='+m},localStorage:{getItem(){},setItem(){}},clearTimeout(){},document:{hidden:true,addEventListener(){},getElementById(id){return els[id]??={value:'',replaceChildren(){},setAttribute(){}}}},setTimeout(){}}
+ const ctx={assert,console,m,URLSearchParams,location:{search:'?market='+m},localStorage:{getItem(){},setItem(){}},clearTimeout(){},document:{hidden:true,documentElement:{setAttribute(){},getAttribute(){return 'light'}},addEventListener(){},getElementById(id){return els[id]??={value:'',children:[],replaceChildren(){},setAttribute(){}}}},setTimeout(){}}
  vm.runInNewContext(init+';\n'+test.toString()+'\ntest()',ctx)
 }
 function test(){
@@ -22,14 +21,13 @@ function test(){
  assert.equal(heatStats([...seq.slice(0,3),point(3,91,false,false,true),...seq.slice(5),point(66,130)]).count,0)
  assert.equal(heatStats([...seq.slice(0,3),point(62,90,false,true)]).count,0)
  assert.equal(heatStats([point(0,100)]).first,undefined)
- const html=$('detail').innerHTML
- const calculator=html.split('</section>')[0],score=html.split('</section>')[1]
- assert(calculator.includes('손익비 계산기')&&calculator.includes('주가 위치')&&calculator.includes('과열 이후 조정'))
- assert(calculator.indexOf('id="liveDetail"')<calculator.indexOf('id="heatReadout"'))
- assert(!calculator.includes('핵심 조건'))
- assert(score.includes('종합점수')&&score.indexOf('핵심 조건')>score.indexOf('종합점수'))
- assert(score.includes('성장 가속')&&score.includes('수익성 개선')&&score.includes('컨센서스 상향'))
- for(const key of ['id="heatReadout"','id="liveDetail"','class="conditions"'])assert.equal(html.split(key).length,2)
+ setDetailTab('trade')
+ const tradeHtml=$('detail').innerHTML
+ assert(tradeHtml.includes('매매 플랜 · 손익비')&&tradeHtml.includes('시그널 진단 & 과열 이력'))
+ assert(tradeHtml.indexOf('id="posCompare"')<tradeHtml.indexOf('id="heatReadout"'))
+ setDetailTab('analysis')
+ const analysisHtml=$('detail').innerHTML
+ assert(analysisHtml.includes('종합 스코어카드')&&analysisHtml.includes('성장 가속')&&analysisHtml.includes('수익성 개선')&&analysisHtml.includes('컨센서스 상향'))
  for(const t of Object.keys(db)){
   const points=heatSeries(t,market[t]),s=heatStats(points)
   if(['034020','326030','457190'].includes(t)){
@@ -47,4 +45,3 @@ function test(){
   console.log(t,s.first.t,s.elapsed,s.count,s.duration.toFixed(1),s.fall.toFixed(2))
  }
 }
-

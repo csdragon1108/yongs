@@ -41,6 +41,7 @@ async function sfImport(){
   for(const m of ['kr','us'])if(!sfSnapshot.lists[m]){
    const local=m===sfMarket?sfSimple(state):sfLocal(m);
    if(local)lists[m]=local;
+   else if(m===sfMarket)lists[m]={extra:[],out:[],labels:{}};
   }
   const r=await sfWrite({mode:'import',lists});
   if(r.code!==200)throw Error();

@@ -3,38 +3,38 @@ import fs from 'node:fs'
 import vm from 'node:vm'
 
 const read=f=>fs.readFileSync('web/'+f+'.js','utf8')
-const init=[read('data'),read('business'),read('sync').split('(async()=>')[0],read('app')].join(';\n')
+const init=[read('data'),read('business'),read('research'),read('sync').split('(async()=>')[0],read('app')].join(';\n')
 for(const m of ['kr','us']){
  const els={}
- const ctx={assert,URLSearchParams,location:{search:'?market='+m},localStorage:{getItem(){},setItem(){}},clearTimeout(){},document:{hidden:true,addEventListener(){},getElementById(id){return els[id]??={value:'',replaceChildren(){},setAttribute(){},select(){},focus(){}}}},setTimeout(){}}
+ const ctx={assert,URLSearchParams,location:{search:'?market='+m},localStorage:{getItem(){},setItem(){}},clearTimeout(){},document:{hidden:true,documentElement:{setAttribute(){},getAttribute(){return 'light'}},addEventListener(){},getElementById(id){return els[id]??={value:'',children:[],replaceChildren(){},setAttribute(){},select(){},focus(){}}}},setTimeout(){}}
  vm.runInNewContext(init+`;
  assert.equal(rrATR([]),null)
  const sample=Array.from({length:22},()=>({h:101,l:99,c:100}))
  assert.equal(rrATR(sample.slice(0,13),14),null)
  assert(Math.abs(rrATR(sample.slice(0,14),14)-2)<1e-9)
- const steps=rrScale({entry:'100000',scaleATR:4000})
+ const steps=scaleGridHTML({entry:'100000',scaleATR:4000})
  assert(steps.includes(rrPrice(104000))&&steps.includes(rrPrice(108000)))
- assert(!rrScale({entry:'',scaleATR:4000}).includes('Infinity'))
+ assert(!scaleGridHTML({entry:'',scaleATR:4000}).includes('Infinity'))
  assert(Math.abs(rrATR(sample)-2)<1e-9)
  assert(Math.abs(rrATR([...sample,{h:112,l:110,c:111}])-54/22)<1e-9)
  for(const [target,grade] of [[130,'상승 여력 충분'],[120,'매수 검토'],[115,'추가 눌림 대기'],[114,'손익비 부족']]){
   assert.equal(rrCalc({entry:100,manual:90,mode:'manual',target}).grade,grade)
  }
  for(const t of shown){
-  chosen=t;detail()
+  chosen=t;detailTab='trade';detail()
   const p=rrPlans.get(t),a=market[t]
-  assert($('detail').innerHTML.includes('손익비 계산기'))
+  assert($('detail').innerHTML.includes('매매 플랜 · 손익비'))
   assert.equal(p.entry,rrInput(a.at(-1).c))
   assert.equal(p.target,rrInput(Math.max(...a.slice(-60).map(q=>q.h))))
   assert.equal(p.basis,'sixty')
   const baseTarget=p.target
   if(p.year){
-   const last=technical[t].at(-1),old=last.c
-   last.c=p.year.h+1000
+   const latest=technical[t].at(-1),old=latest.c
+   latest.c=p.year.h+1000
    const breakout=rrDefaults(t)
-   last.c=old
+   latest.c=old
    assert.equal(breakout.basis,'atr')
-   assert(rrTargetUI(breakout).includes('52주 고점 돌파'))
+   assert(breakout.breakout)
   }
   rrSetBasis('year')
   assert.equal(p.target,rrInput(p.year.h))
@@ -87,15 +87,15 @@ for(const m of ['kr','us']){
   rrUpdateQuotes([symbol],new Map([[symbol,q]]))
   render(true)
  }
- const layout=rrPanel(symbol)
- assert(layout.indexOf('목표가 기준')<layout.indexOf('손절 기준'))
- assert(layout.indexOf('손절 기준')<layout.indexOf('id="rr-entry"'))
+ const layout=tradeTabHTML(symbol,last(symbol))
+ assert(layout.indexOf('목표가 기준')<layout.indexOf('손절가 기준'))
+ assert(layout.indexOf('손절가 기준')<layout.indexOf('id="rr-entry"'))
  rrEdit('target','130');rrEdit('manual','90')
  tick(100)
  assert.equal(active.entry,rrInput(100))
  assert.equal($('rr-entry').value,rrInput(100))
  assert.equal(rrCalc(active).ratio,3)
- assert($('rrResult').innerHTML.includes('3.00배'))
+ assert($('rrVisual').innerHTML.includes('3.00 : 1'))
  tick(110)
  assert.equal(rrCalc(active).ratio,1)
  assert.equal(active.manual,'90');assert.equal(active.target,'130')
@@ -103,16 +103,17 @@ for(const m of ['kr','us']){
  tick(112)
  assert.equal(active.entry,'105')
  assert(!$('rrFollow').hidden)
- assert($('rrSource').textContent.includes('고정'))
+ assert.equal($('rrEntryMode').textContent,'고정')
  rrFollow()
  assert.equal(active.entry,rrInput(112))
+ assert.equal($('rrEntryMode').textContent,'자동')
  assert.equal(active.manual,'90');assert.equal(active.target,'130')
  rrChoose('percent')
  tick(120)
  assert.equal(+$('rr-manual').value,108)
  rrUpdateQuotes([symbol],new Map());render(true)
  assert.equal(active.entry,rrInput(120))
- assert($('rrSource').textContent.includes('재조회'))
+ assert(rrQuotes.get(symbol).stale)
  tick(kr?121:121.75)
  rrReset()
  assert.equal(rrPlans.get(symbol).entry,rrInput(kr?121:121.75))
@@ -154,8 +155,6 @@ for(const m of ['kr','us']){
  assert(rrCalc(rrPlans.get(symbol)).error.includes('손절폭이 0'))
  liveHistory.delete(symbol)
 
- // Today replaces any same-date bar. One old high leaves the 60-day window
- // and a second, older high leaves the 364-calendar-day window.
  const data=Array.from({length:365},(_,i)=>({
   t:new Date(Date.UTC(2026,11,16)-(364-i)*86400000).toISOString().slice(0,10),
   c:100,h:i===0?999:i===304?140:i===364?888:101,l:99
@@ -202,10 +201,9 @@ for(const m of ['kr','us']){
  assert.equal(live.atr,rrATR(savedBars))
  const plan={entry:'213500',target:'227500',mode:'manual',manual:'206000'}
  assert.equal(rrCalc(plan).ceiling,kr?213000:213166.66)
- assert(rrOutput(plan).includes('1.87배'))
+ assert(rrVisualHTML(plan).includes('1.87 : 1'))
  if(kr)assert.deepEqual([1999,4999,19999,49999,199999,499999,500999].map(rrFloor),[1999,4995,19990,49950,199900,499500,500000])
  else assert.equal(rrFloor(100.2399),100.23)
  `,ctx)
  console.log(m,'risk calculator passed')
 }
-

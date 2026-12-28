@@ -4,7 +4,7 @@ const assets=Object.fromEntries(fs.readdirSync('web').map(f=>['/'+f,fs.readFileS
 const base={};
 for(const m of ['kr','us']){
  const {db,market}=vm.runInNewContext(assets['/data.js']+';({db,market})',{location:{search:'?market='+m},URLSearchParams});
- const list=m==='us'?Object.keys(db):JSON.parse(assets['/app.js'].match(/const listKR=(\[[^\]]+\])/)[1].replaceAll("'",'"'));
+ const list=m==='us'?Object.keys(db):JSON.parse(assets['/research.js'].match(/const listKR=(\[[^\]]+\])/)[1].replaceAll("'",'"'));
  base[m]={list,known:Object.fromEntries(Object.entries(db).map(([t,b])=>[t,{t:market[t].at(-1).t,q:b.rows.at(-1).date,keys:Object.keys(b.rows.at(-1))}]))};
 }
 fs.rmSync('dist',{recursive:true,force:true});

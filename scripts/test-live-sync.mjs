@@ -66,11 +66,12 @@ for (const [m, t] of [['us', 'QQQ'], ['kr', '069500']]) {
   assert(etf.data.bars.length > 102, `ETF ${t} should have daily bars`);
 }
 
-// 6. Frontend logic: applyFreshBars, KR chart formatting, <60 bars chart safety, R/R persistence, sizing calculator, buy-watch filter
+// 6. Frontend logic: applyFreshBars, interactive chart + plan lines, R/R persistence, position sizing, personal memos, theme toggle
 const read = f => fs.readFileSync('web/' + f + '.js', 'utf8');
-const init = [read('data'), read('business'), read('heat-data'), read('sync').split('(async()=>')[0], read('app')].join(';\n');
+const init = [read('data'), read('business'), read('heat-data'), read('research'), read('sync').split('(async()=>')[0], read('app')].join(';\n');
 const store = new Map();
 const els = {};
+let docTheme = 'light';
 const ctx = {
   assert, console, URLSearchParams,
   krBarsData: krBars.data.bars,
@@ -84,6 +85,10 @@ const ctx = {
   setTimeout() {},
   document: {
     hidden: true,
+    documentElement: {
+      setAttribute(k, v) { if (k === 'data-theme') docTheme = v; },
+      getAttribute(k) { return k === 'data-theme' ? docTheme : null; }
+    },
     addEventListener() {},
     getElementById(id) {
       return els[id] ??= { value: '', replaceChildren() {}, setAttribute() {}, select() {}, focus() {}, children: [] };
@@ -101,40 +106,58 @@ vm.runInNewContext(init + `;
     assert(livePos && Number.isFinite(livePos.ts), 'Live intraday position should compute after bar sync');
   }
 
-  // Test KR priceChart has no .00 decimals and handles short <60 series without crashing
-  const chartHtml = priceChart('000660');
-  assert(!/\\.00</.test(chartHtml), 'KR priceChart should format integers');
+  // Test interactive chart: KR integer ticks, plan overlay lines, short <60 series safety, span/view switch
+  const chartHtml = renderInteractiveChart('000660');
+  assert(chartHtml.includes('id="mainChartSvg"'), 'Interactive chart SVG expected');
+  assert(chartHtml.includes('목표') && chartHtml.includes('진입') && chartHtml.includes('손절'), 'Plan lines should render on chart');
+  assert(!/\\.00</.test(chartHtml), 'KR interactive chart should format integers');
   const origTech = technical['000660'];
   technical['000660'] = origTech.slice(-25);
-  assert(priceChart('000660').includes('<svg'), 'Short <60 technical series must not crash');
+  assert(renderInteractiveChart('000660').includes('<svg'), 'Short <60 technical series must not crash');
   technical['000660'] = origTech;
+  setChartSpan(120); assert.equal(chartSpan, 120);
+  setChartView(2); assert.equal(chartView, 2);
 
   // Test Buy Watch filter (index 5)
   filter = 5; render();
   assert(shown.every(isBuyWatch), 'Filter 5 must show only buy-watch stocks');
   filter = 0; render();
 
-  // Test R/R plan persistence + reset
-  chosen = '068270'; detail();
+  // Test R/R plan persistence + reset + position sizing
+  chosen = '068270'; detailTab = 'trade'; detail();
   rrEdit('entry', '210000');
   rrEdit('target', '260000');
   rrEdit('manual', '200000');
   assert(rrReadStore()['068270'].entry === '210000');
-  // Test position sizing: budget 10,000,000, risk 2% = 200,000, loss/share = 10,000 => 20 shares
   rrEditSizing('budget', '10000000');
   rrEditSizing('riskPct', '2');
-  const sizingHtml = rrSizingGridHTML(rrPlans.get('068270'));
+  const sizingHtml = sizingStatsHTML(rrPlans.get('068270'));
   assert(sizingHtml.includes('20주'), 'Expected 20 shares: ' + sizingHtml);
   assert(sizingHtml.includes('+1,000,000원'), 'Expected +1,000,000 profit');
   assert(sizingHtml.includes('−200,000원'), 'Expected -200,000 loss');
   rrReset();
   assert(!rrReadStore()['068270'], 'Reset must clear saved plan');
 
-  // Test detail tabs
+  // Test Personal Trade Memos + Quick Tags + rail dot
+  onMemoInput('20일선 지지 확인 후 1차 진입');
+  toggleMemoTag('분할 매수');
+  assert.equal(getMemo('068270').text, '20일선 지지 확인 후 1차 진입');
+  assert.deepEqual(getMemo('068270').tags, ['분할 매수']);
+  assert($('list').innerHTML.includes('memo-dot'), 'Saved memo must show dot on watchlist rail');
+
+  // Test Light / Dark theme toggle
+  toggleTheme();
+  assert.equal(document.documentElement.getAttribute('data-theme'), 'dark');
+  toggleTheme();
+  assert.equal(document.documentElement.getAttribute('data-theme'), 'light');
+
+  // Test 3 detail tabs
   setDetailTab('analysis');
-  assert.equal($('detail').className, 'tab-analysis');
+  assert($('detail').innerHTML.includes('종합 스코어카드'));
+  setDetailTab('financial');
+  assert($('detail').innerHTML.includes('5분기 실적 추이'));
   setDetailTab('trade');
-  assert.equal($('detail').className, 'tab-trade');
+  assert($('detail').innerHTML.includes('기술적 차트'));
 `, ctx);
 
-console.log('Live sync, search, ETF, chart, R/R persistence, and position sizing tests passed.');
+console.log('Live sync, search, ETF, interactive chart, R/R sizing, personal memos, and theme tests passed.');

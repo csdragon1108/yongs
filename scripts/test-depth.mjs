@@ -4,11 +4,17 @@ import vm from 'node:vm'
 const read=f=>fs.readFileSync('web/'+f+'.js','utf8')
 const els={}
 let csv
-const ctx={console,assert,URLSearchParams,Blob,URL:{createObjectURL(x){csv=x}},location:{search:'?market=kr&ticker=034020'},localStorage:{getItem(){},setItem(){}},clearTimeout(){},document:{hidden:true,addEventListener(){},createElement(){return {click(){}}},getElementById(id){return els[id]??={value:'',replaceChildren(){},setAttribute(){}}}},setTimeout(){}}
-const init=[read('data'),read('business'),read('sync').split('(async()=>')[0],read('app')].join(';\n')
+const ctx={console,assert,URLSearchParams,Blob,URL:{createObjectURL(x){csv=x}},location:{search:'?market=kr&ticker=034020'},localStorage:{getItem(){},setItem(){}},clearTimeout(){},document:{hidden:true,documentElement:{setAttribute(){},getAttribute(){return 'light'}},addEventListener(){},createElement(){return {click(){}}},getElementById(id){return els[id]??={value:'',children:[],replaceChildren(){},setAttribute(){}}}},setTimeout(){}}
+const init=[read('data'),read('business'),read('research'),read('sync').split('(async()=>')[0],read('app')].join(';\n')
 vm.runInNewContext(init+`;
+function allTabsHTML(){
+ let out='';
+ for(const tab of ['trade','analysis','financial']){setDetailTab(tab);out+=$('detail').innerHTML;}
+ setDetailTab('trade');
+ return out;
+}
 assert.equal(chosen,'034020')
-const doosan=$('detail').innerHTML
+const doosan=allTabsHTML()
 assert.equal(last(chosen).score,59)
 assert.equal(last(chosen).focus.rev.name,'미확인')
 assert.equal(market[chosen].at(-1).t,'2026-12-22')
@@ -16,20 +22,20 @@ assert.equal(market[chosen].at(-1).c,51900)
 assert.equal(rrPeak(chosen,market[chosen],true).h,139200)
 assert.equal(db[chosen].rows.length,5)
 for(const r of db[chosen].rows)assert(Math.abs(r.c-r.capex-r.fcf)<1e-5)
-for(const label of ['에너빌리티 영업이익률','유안타증권 집계','손익비 계산기','53.42배','두산에너빌리티'])assert(doosan.includes(label),label)
+for(const label of ['에너빌리티 영업이익률','유안타증권 집계','매매 플랜 · 손익비','53.42배','두산에너빌리티'])assert(doosan.includes(label),label)
 assert(!/NaN|undefined|하이닉스|높은 마진 유지/.test(doosan))
 $('search').value='두에빌';render()
 assert.equal(shown.join(','),'034020')
 $('search').value='';render()
 for(const [t,score,name,metric] of [['352820',63,'하향','공연 매출'],['000660',85,'혼조','DRAM 매출']]){
  chosen=t;render()
- const d=$('detail').innerHTML,b=last(t),r=db[t].rows
+ const d=allTabsHTML(),b=last(t),r=db[t].rows
  assert.equal(b.score,score)
  assert.equal(b.focus.count,2)
  assert.equal(b.focus.rev.name,name)
  assert.equal(estimates[t].ttm,r.slice(1).reduce((p,q)=>p+q.eps,0))
  for(const q of r)assert(Math.abs(q.c-q.capex-q.fcf)<.0001)
- for(const text of ['연간 실적 전망',metric,'2027 EPS · 3개월 전','공시 희석 EPS','2026.12.21','2026.12.22'])assert(d.includes(text),text)
+ for(const text of ['연간 실적 전망',metric,'2027 EPS','공시 희석 EPS','2026.12.22'])assert(d.includes(text),text)
  assert(!/undefined|NaN|90일 전|Yahoo Finance EPS/.test(d))
  assert.equal(business[t].metrics.length,9)
  assert.equal(exportMetrics(t,b).length,19)
@@ -37,7 +43,7 @@ for(const [t,score,name,metric] of [['352820',63,'하향','공연 매출'],['000
 }
 $('search').value='대한항공';render()
 assert.equal(shown.join(','),'003490')
-const air=last(chosen),daily=market[chosen],panel=$('detail').innerHTML
+const air=last(chosen),daily=market[chosen],panel=allTabsHTML()
 assert.equal(air.score,68)
 assert.equal(air.focus.count,2)
 assert.equal(air.focus.rev.name,'미확인')
@@ -52,7 +58,7 @@ assert.equal(rrPeak(chosen,daily,true).h,33900)
 assert(daily.every((b,i)=>b.l<=b.c&&b.c<=b.h&&b.v>0&&(!i||daily[i-1].t<b.t)))
 assert.equal(db[chosen].rows.slice(1).reduce((s,q)=>s+q.eps,0),estimates[chosen].ttm)
 for(const q of db[chosen].rows)assert(Math.abs(q.c-q.capex-q.fcf)<.011)
-for(const word of ['대한항공','여객 매출 · 별도','리스 상환 후 FCF','3,481','8.77배','손익비 계산기','하나증권 수록 시장 평균','11시 55분'])assert(panel.includes(word),word)
+for(const word of ['대한항공','여객 매출 · 별도','리스 상환 후 FCF','3,481','8.77배','매매 플랜 · 손익비','하나증권 수록 시장 평균'])assert(panel.includes(word),word)
 assert(!/undefined|NaN|두산에너빌리티|아시아나.*가스터빈/.test(panel))
 $('search').value='';render()
 for(const [ticker,name,score,trend,position,kpi,close] of [
@@ -61,7 +67,7 @@ for(const [ticker,name,score,trend,position,kpi,close] of [
 ]){
  $('search').value=name;render()
  assert.equal(shown.join(','),ticker)
- const detailHTML=$('detail').innerHTML,b=last(ticker),r=db[ticker].rows
+ const detailHTML=allTabsHTML(),b=last(ticker),r=db[ticker].rows
  assert.equal(b.score,score)
  assert.equal(b.ts,trend)
  assert.equal(b.entry.label,position)
@@ -71,7 +77,7 @@ for(const [ticker,name,score,trend,position,kpi,close] of [
  assert.equal(r.length,5)
  assert.equal(estimates[ticker].ttm,r.slice(1).reduce((p,q)=>p+q.eps,0))
  for(const q of r)assert(Math.abs(q.c-q.capex-q.fcf)<.001)
- for(const label of [name,kpi,'손익비 계산기',ticker==='457190'?'선행 PER 미확인':'18.00배'])assert(detailHTML.includes(label),label)
+ for(const label of [name,kpi,'매매 플랜 · 손익비',ticker==='457190'?'선행 PER 미확인':'18.00배'])assert(detailHTML.includes(label),label)
  assert(!/NaN|undefined|—배|대한항공|두산에너빌리티/.test(detailHTML))
 }
 $('search').value='';render()

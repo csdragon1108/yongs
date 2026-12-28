@@ -120,7 +120,7 @@ export default {async fetch(request,env){
   }
   if(request.method==='GET'||request.method==='HEAD'){
    const png=path.endsWith('.png'),manifest=path.endsWith('.webmanifest');
-   const contentType=png?'image/png':manifest?'application/manifest+json; charset=utf-8':path.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8';
+   const contentType=png?'image/png':manifest?'application/manifest+json; charset=utf-8':path.endsWith('.js')?'text/javascript; charset=utf-8':path.endsWith('.css')?'text/css; charset=utf-8':'text/html; charset=utf-8';
    if(own(ASSETS,path)){
     return new Response(request.method==='HEAD'?null:png?Uint8Array.from(atob(ASSETS[path]),c=>c.charCodeAt(0)):ASSETS[path],{headers:{'Content-Type':contentType,'Cache-Control':'private, no-cache','X-Content-Type-Options':'nosniff'}});
    }
@@ -129,7 +129,7 @@ export default {async fetch(request,env){
     const res=await env.ASSETS.fetch(assetReq);
     if(res.status!==404)return res;
    }
-   if(env?.STATIC_BASE_URL&&/^\/(index|pullback|indices|backtest-kr|backtest-us)\.html$|^\/(app|data|business|heat-data|sync)\.js$|^\/manifest\.webmanifest$|^\/stockfolio-icon-(48|180|192|512)\.png$/.test(path)){
+   if(env?.STATIC_BASE_URL&&/^\/(index|pullback|indices|backtest-kr|backtest-us)\.html$|^\/styles\.css$|^\/(app|data|business|heat-data|research|sync)\.js$|^\/manifest\.webmanifest$|^\/stockfolio-icon-(48|180|192|512)\.png$/.test(path)){
     const upstream=await fetch(env.STATIC_BASE_URL.replace(/\/+$/,'')+path,{cf:{cacheTtl:120,cacheEverything:true}});
     if(upstream.ok){
      return new Response(request.method==='HEAD'?null:upstream.body,{status:200,headers:{'Content-Type':contentType,'Cache-Control':'public, max-age=120','X-Content-Type-Options':'nosniff'}});
