@@ -916,7 +916,6 @@ function renderRailOnly(){
  const shownWatch=shown.filter(isBuyWatch).length;
  if($('buyWatchCount'))$('buyWatchCount').textContent=archive?'':'매수 관심 '+shownWatch+'개';
 
- const memos=readMemos();
  const listEl=$('list');
  if(!listEl)return;
  if(!shown.length){
@@ -932,10 +931,9 @@ function renderRailOnly(){
   const chgTxt=chg==null?(b?market[t]?.at(-1)?.t?.slice(5)||'종가':autoMsg(t)):(chg>0?'+':'')+chg.toFixed(2)+'%';
   const pos=live||b;
   const over=qt?.over&&qt.over.price&&Math.abs(qt.over.price-qt.price)>1e-6?overSessionLabel(qt.over)+' '+rrPrice(qt.over.price):'';
-  const hasMemo=!!(memos[t]?.text?.trim()||memos[t]?.tags?.length);
   return '<button type="button" role="option" aria-selected="'+sel+'" class="stock-item'+(sel?' is-selected':'')+(watch?' is-watch':'')+'"'+(watch?' title="매수 관심 종목"':'')+' onclick="selectRow(\''+t+'\')">'+
    '<div class="si-left">'+logoHTML(t)+'<div class="si-meta">'+
-    '<div class="si-name-row"><span class="si-name">'+esc(autoHeading(t))+'</span><span class="si-code">'+esc(t)+'</span>'+(watch?'<span class="watch-dot" aria-label="매수 관심" title="매수 관심"></span>':'')+(hasMemo?'<span class="memo-dot" title="내 메모 있음"></span>':'')+'</div>'+
+    '<div class="si-name-row"><span class="si-name">'+esc(autoHeading(t))+'</span><span class="si-code">'+esc(t)+'</span>'+(watch?'<span class="watch-dot" aria-label="매수 관심" title="매수 관심"></span>':'')+'</div>'+
     '<div class="si-badges">'+(pos?'<span class="pill tone-'+pos.entry.tone+'">'+pos.entry.label+'</span><span class="pill tone-'+pos.tone+'">추세 '+pos.ts+'</span>':'<span class="pill tone-gray">'+autoMsg(t)+'</span>')+(b?.score!=null?'<span class="pill tone-score'+(b.score<60?' low':'')+'">'+b.score+'점</span>':'')+'</div>'+
    '</div></div>'+
    '<div class="si-spark">'+sparklineSVG(t)+'</div>'+
@@ -1058,40 +1056,28 @@ function tradeTabHTML(t,b){
 
  const rrCard='<section class="card card-pad">'+
   '<div class="card-head">'+
-   '<h2>매매 플랜 · 손익비 & 수량 시뮬레이터</h2>'+
+   '<h2>매매 플랜 · 손익비 계산기</h2>'+
    '<div style="display:flex;gap:6px;align-items:center">'+
     '<button type="button" id="rrFollow" class="chart-toggle-btn on" onclick="rrFollow()" '+(p.autoEntry?'hidden':'')+'>현재가 연동</button>'+
     '<button type="button" class="btn-ghost" onclick="rrReset()">초기화</button>'+
    '</div>'+
   '</div>'+
   '<div id="rrVisual">'+rrVisualHTML(p)+'</div>'+
-   '<div class="rr-workbench-grid">'+
-    '<div>'+
-     '<div class="preset-group"><div class="preset-label">목표가 기준 <small id="rrTargetMeta">'+(p.targetDate?p.targetDate.replaceAll('-','.')+' '+p.targetStatus:'')+'</small></div><div class="preset-btns">'+targetBtns+'</div><div id="rrBreak" class="breakout-banner"'+(p.breakout?'':' hidden')+'>52주 고점 돌파 · ATR×3 목표가를 함께 확인하세요</div></div>'+
-     '<div class="preset-group"><div class="preset-label">손절가 기준</div><div class="preset-btns">'+stopBtns+'</div></div>'+
-     '<div class="price-inputs">'+
-      '<div class="price-field"><label for="rr-entry">진입가 <span id="rrEntryMode" style="color:var(--accent)">'+(p.autoEntry?'자동':'고정')+'</span></label><input id="rr-entry" type="number" step="any" min="0" value="'+p.entry+'" oninput="rrEdit(\'entry\',this.value)"></div>'+
-      '<div class="price-field"><label for="rr-target">목표가</label><input id="rr-target" type="number" step="any" min="0" value="'+p.target+'" oninput="rrEdit(\'target\',this.value)"></div>'+
-      '<div class="price-field"><label for="rr-manual">손절가</label><input id="rr-manual" type="number" step="any" min="0" value="'+rrStop(p)+'" oninput="rrEdit(\'manual\',this.value)"></div>'+
-     '</div>'+
-    '</div>'+
-    '<div class="sizing-panel">'+
-     '<div class="preset-label" style="margin:0">포지션 사이징 <small>리스크 기반 수량 계산</small></div>'+
-     '<div class="sizing-inputs">'+
-      '<div class="price-field"><label for="rrBudget">투자 예산 ('+(kr?'원':'$')+')</label><input id="rrBudget" type="number" min="0" step="any" value="'+esc(rrSizing.budget)+'" oninput="rrEditSizing(\'budget\',this.value)"></div>'+
-      '<div class="price-field"><label for="rrRiskPct">허용 손실 (%)</label><input id="rrRiskPct" type="number" min="0" max="100" step="0.5" value="'+esc(rrSizing.riskPct)+'" oninput="rrEditSizing(\'riskPct\',this.value)"></div>'+
-     '</div>'+
-     '<div id="rrSizingGrid" class="sizing-stats">'+sizingStatsHTML(p)+'</div>'+
-    '</div>'+
-   '</div>'+
-   '<div class="scale-strip"><div class="preset-label">분할매수 참고가 <small>'+(rrNumber(p.scaleATR)?'ATR(14) '+rrPrice(p.scaleATR):'일봉 부족')+'</small></div><div id="rrScale" class="scale-grid">'+scaleGridHTML(p)+'</div></div>'+
-  '</section>';
+  '<div class="preset-group"><div class="preset-label">목표가 기준 <small id="rrTargetMeta">'+(p.targetDate?p.targetDate.replaceAll('-','.')+' '+p.targetStatus:'')+'</small></div><div class="preset-btns">'+targetBtns+'</div><div id="rrBreak" class="breakout-banner"'+(p.breakout?'':' hidden')+'>52주 고점 돌파 · ATR×3 목표가를 함께 확인하세요</div></div>'+
+  '<div class="preset-group"><div class="preset-label">손절가 기준</div><div class="preset-btns">'+stopBtns+'</div></div>'+
+  '<div class="price-inputs">'+
+   '<div class="price-field"><label for="rr-entry">진입가 <span id="rrEntryMode" style="color:var(--accent)">'+(p.autoEntry?'자동':'고정')+'</span></label><input id="rr-entry" type="number" step="any" min="0" value="'+p.entry+'" oninput="rrEdit(\'entry\',this.value)"></div>'+
+   '<div class="price-field"><label for="rr-target">목표가</label><input id="rr-target" type="number" step="any" min="0" value="'+p.target+'" oninput="rrEdit(\'target\',this.value)"></div>'+
+   '<div class="price-field"><label for="rr-manual">손절가</label><input id="rr-manual" type="number" step="any" min="0" value="'+rrStop(p)+'" oninput="rrEdit(\'manual\',this.value)"></div>'+
+  '</div>'+
+  '<div class="scale-strip"><div class="preset-label">분할매수 참고가 <small>'+(rrNumber(p.scaleATR)?'ATR(14) '+rrPrice(p.scaleATR):'일봉 부족')+'</small></div><div id="rrScale" class="scale-grid">'+scaleGridHTML(p)+'</div></div>'+
+ '</section>';
 
-  const meter=(label,v,m,desc)=>'<div><div class="meter-row-head"><b>'+label+'</b><strong>'+fmt(v,1)+' / '+m+'</strong></div><div class="meter-bar"><div style="width:'+Math.min(100,v/m*100)+'%"></div></div><div class="meter-desc">'+desc+'</div></div>';
-  const dipInfo=b.entry.label==='상승 중 눌림'&&b.dipVol?'<div class="pos-line" style="margin-top:10px"><span class="pill tone-green">눌림 거래량 '+b.dipVol.score+'/10</span><div class="pos-line-body"><div class="pos-line-desc">최근 3일 평균 '+fmt(b.dipVol.recent,0)+'주 (직전 20일 '+fmt(b.dipVol.long,0)+'주 · 직전 3일 '+fmt(b.dipVol.short,0)+'주)</div></div></div>':'';
-  const diagCard='<section class="card card-pad">'+
-   '<div class="card-head"><h2>시그널 진단 & 과열 이력</h2><span class="card-sub">'+r.t.replaceAll('-','.')+' 종가 '+rrPrice(r.c)+'</span></div>'+
-   '<div id="posCompare" class="pos-compare">'+posCompareHTML(t,b)+'</div>'+
+ const meter=(label,v,m,desc)=>'<div><div class="meter-row-head"><b>'+label+'</b><strong>'+fmt(v,1)+' / '+m+'</strong></div><div class="meter-bar"><div style="width:'+Math.min(100,v/m*100)+'%"></div></div><div class="meter-desc">'+desc+'</div></div>';
+ const dipInfo=b.entry.label==='상승 중 눌림'&&b.dipVol?'<div class="pos-line" style="margin-top:10px"><span class="pill tone-green">눌림 거래량 '+b.dipVol.score+'/10</span><div class="pos-line-body"><div class="pos-line-desc">최근 3일 평균 '+fmt(b.dipVol.recent,0)+'주 (직전 20일 '+fmt(b.dipVol.long,0)+'주 · 직전 3일 '+fmt(b.dipVol.short,0)+'주)</div></div></div>':'';
+ const diagCard='<section class="card card-pad">'+
+  '<div class="card-head"><h2>시그널 진단 & 과열 이력</h2><span class="card-sub">'+r.t.replaceAll('-','.')+' 종가 '+rrPrice(r.c)+'</span></div>'+
+  '<div id="posCompare" class="pos-compare">'+posCompareHTML(t,b)+'</div>'+
   '<div class="meter-list">'+
    meter('20·60일 이동평균',r.moving,40,'종가 20일선 '+rel(r.c,r.m20)+' · 60일선 '+rel(r.c,r.m60)+' · '+(r.m20>r.m60?'정배열':'역배열')+' (20선 '+slope(r.m20,r.prev20)+', 60선 '+slope(r.m60,r.prev60)+')')+
    meter('볼린저밴드',r.bb,25,'%B '+fmt(100*r.pb)+'% (5일 평균 '+fmt(100*r.pb5)+'%) · 하단 '+rrPrice(r.lo)+' ~ 상단 '+rrPrice(r.hi))+
@@ -1100,15 +1086,7 @@ function tradeTabHTML(t,b){
   '<div id="heatReadout">'+heatContent(t)+'</div>'+
  '</section>';
 
- const memo=getMemo(t);
- const memoCard='<section class="card card-pad">'+
-  '<div class="card-head"><h2>내 매매 메모</h2><span id="memoSaved" class="card-sub">'+(memo.updated?'저장됨 · '+memo.updated:'자동 저장')+'</span></div>'+
-  '<div id="memoTags" class="memo-tags">'+memoTagButtons(t)+'</div>'+
-  '<textarea class="memo-area" placeholder="이 종목의 진입 조건, 분할 매수 계획, 실적 체크포인트, 손절 원칙 등을 자유롭게 적어두세요. (브라우저 자동 저장)" oninput="onMemoInput(this.value)">'+esc(memo.text)+'</textarea>'+
-  '<div class="memo-foot"><span>메모가 있는 종목은 좌측 목록에 주황색 점으로 표시됩니다.</span>'+(memo.text||memo.tags.length?'<button type="button" class="btn-ghost" style="padding:3px 7px;font-size:.75rem" onclick="saveMemo(chosen,{text:\'\',tags:[]});detail()">비우기</button>':'')+'</div>'+
- '</section>';
-
- return chartCard+rrCard+'<div class="two-col">'+diagCard+memoCard+'</div>';
+ return chartCard+rrCard+diagCard;
 }
 
 function scoreRingSVG(score){
@@ -1390,7 +1368,7 @@ function openGuideModal(){
   '<div class="guide-section"><h3>추세점수 (100점)</h3><p>'+rule+'</p></div>'+
   '<div class="guide-section"><h3>주가 위치 7단계</h3>'+Object.entries(positionRules).map(([k,v])=>'<p><b>'+k+'</b> — '+v+'</p>').join('')+'</div>'+
   '<div class="guide-section"><h3>눌림 거래량 점수 (10점)</h3><p>'+volumeRule+'</p></div>'+
-  '<div class="guide-section"><h3>손익비 & 포지션 사이징</h3><p>예상 손익비 = (목표가 − 진입가) ÷ (진입가 − 손절가). 3배 이상 상승 여력 충분, 2배 이상 매수 검토. 권장 매수 수량은 (투자 예산 × 허용 손실%) ÷ (진입가 − 손절가)로 계산하며 예산 한도를 넘지 않습니다.</p></div>');
+  '<div class="guide-section"><h3>손익비 계산기</h3><p>예상 손익비 = (목표가 − 진입가) ÷ (진입가 − 손절가). 3배 이상 상승 여력 충분, 2배 이상 매수 검토, 1.5배 이상 추가 눌림 대기, 1.5배 미만 손익비 부족으로 구분합니다.</p></div>');
 }
 function openAddModal(){
  pop((kr?'국내':'미국')+' 관심종목 추가',

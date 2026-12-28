@@ -123,27 +123,14 @@ vm.runInNewContext(init + `;
   assert(shown.every(isBuyWatch), 'Filter 5 must show only buy-watch stocks');
   filter = 0; render();
 
-  // Test R/R plan persistence + reset + position sizing
+  // Test R/R plan persistence + reset
   chosen = '068270'; detailTab = 'trade'; detail();
   rrEdit('entry', '210000');
   rrEdit('target', '260000');
   rrEdit('manual', '200000');
   assert(rrReadStore()['068270'].entry === '210000');
-  rrEditSizing('budget', '10000000');
-  rrEditSizing('riskPct', '2');
-  const sizingHtml = sizingStatsHTML(rrPlans.get('068270'));
-  assert(sizingHtml.includes('20주'), 'Expected 20 shares: ' + sizingHtml);
-  assert(sizingHtml.includes('+1,000,000원'), 'Expected +1,000,000 profit');
-  assert(sizingHtml.includes('−200,000원'), 'Expected -200,000 loss');
   rrReset();
   assert(!rrReadStore()['068270'], 'Reset must clear saved plan');
-
-  // Test Personal Trade Memos + Quick Tags + rail dot
-  onMemoInput('20일선 지지 확인 후 1차 진입');
-  toggleMemoTag('분할 매수');
-  assert.equal(getMemo('068270').text, '20일선 지지 확인 후 1차 진입');
-  assert.deepEqual(getMemo('068270').tags, ['분할 매수']);
-  assert($('list').innerHTML.includes('memo-dot'), 'Saved memo must show dot on watchlist rail');
 
   // Test Light / Dark theme toggle
   toggleTheme();
@@ -158,6 +145,8 @@ vm.runInNewContext(init + `;
   assert($('detail').innerHTML.includes('5분기 실적 추이'));
   setDetailTab('trade');
   assert($('detail').innerHTML.includes('기술적 차트'));
+  assert(!$('detail').innerHTML.includes('포지션 사이징'));
+  assert(!$('detail').innerHTML.includes('내 매매 메모'));
 `, ctx);
 
-console.log('Live sync, search, ETF, interactive chart, R/R sizing, personal memos, and theme tests passed.');
+console.log('Live sync, search, ETF, interactive chart, R/R persistence, and theme tests passed.');
