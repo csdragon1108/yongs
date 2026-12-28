@@ -700,10 +700,12 @@ const liveHistory=new Map();
 const latestQuotes=new Map();
 let historyCheck=0,barsCheck=0,sessionDate='',lastQuoteTime='',quoteRefreshing=false;
 const refreshKey='stockfolio.refresh.ms';
-let refreshMs=(()=>{try{const v=Number(localStorage.getItem(refreshKey));return [0,30000,60000].includes(v)?v:60000;}catch{return 60000;}})();
+let refreshMs=(()=>{try{const raw=localStorage.getItem(refreshKey);if(raw===null||raw==='')return 60000;const v=Number(raw);return [0,30000,60000].includes(v)?v:60000;}catch{return 60000;}})();
 function setRefreshMs(v){
  refreshMs=Number(v)||0;
  try{localStorage.setItem(refreshKey,String(refreshMs));}catch{}
+ const seg=$('refreshSeg');
+ if(seg)for(const b of seg.children){const on=Number(b.dataset.ms)===refreshMs;b.className=on?'on':'';b.setAttribute('aria-pressed',String(on));}
  clearTimeout(quoteTimer);
  if(refreshMs>0&&quoteKey&&!document.hidden)quoteTimer=setTimeout(()=>refreshQuotes(false),refreshMs);
 }
