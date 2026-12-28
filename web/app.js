@@ -922,7 +922,7 @@ async function refreshQuotes(manual=false){
  if(controller.signal.aborted){quoteRefreshing=false;return;}
  if(!rows.size&&latestQuotes.size){
   quoteRefreshing=false;
-  const b2=$('quoteRefreshBtn');if(b2){b2.disabled=false;b2.textContent='↻ 지금 갱신';}
+  const b2=$('quoteRefreshBtn');if(b2){b2.disabled=false;b2.textContent='↻ 갱신';}
   if(refreshMs>0)quoteTimer=setTimeout(()=>refreshQuotes(false),Math.max(1000,refreshMs-(Date.now()-started)));
   return;
  }
@@ -942,41 +942,51 @@ async function refreshQuotes(manual=false){
  const anyPre=Array.from(rows.values()).some(q=>q.status==='PREOPEN');
  const bar=document.createElement('div');
  bar.className='quoteBar';
+ const titleGroup=document.createElement('div');
+ titleGroup.className='quoteTitleGroup';
  const title=document.createElement('b');
  title.textContent=(kr?'국내':'미국')+' 실시간 시세';
  const statusBadge=document.createElement('span');
  statusBadge.className='liveBadge'+(anyOpen?' open':'');
  statusBadge.textContent=anyOpen?'장중 실시간':anyPre?'정규장 시작 전':rows.size?'정규장 마감':'연결 대기';
+ titleGroup.append(title,statusBadge);
  const tools=document.createElement('div');
  tools.className='quoteTools';
  const stamp=document.createElement('span');
- stamp.textContent='갱신 '+lastQuoteTime;
- const sel=document.createElement('select');
- sel.setAttribute('aria-label','자동 갱신 주기');
- for(const [ms,label] of [[30000,'30초 자동'],[60000,'1분 자동'],[0,'자동 끄기']]){
-  const opt=document.createElement('option');
-  opt.value=String(ms);opt.textContent=label;
-  if(refreshMs===ms)opt.selected=true;
-  sel.append(opt);
+ stamp.className='quoteStamp';
+ stamp.textContent=lastQuoteTime;
+ const seg=document.createElement('div');
+ seg.id='refreshSeg';
+ seg.className='refreshSeg';
+ seg.setAttribute('role','group');
+ seg.setAttribute('aria-label','자동 갱신 주기');
+ for(const [ms,label] of [[30000,'30초'],[60000,'1분'],[0,'수동']]){
+  const btn=document.createElement('button');
+  btn.type='button';
+  btn.dataset.ms=String(ms);
+  btn.textContent=label;
+  if(refreshMs===ms)btn.className='on';
+  btn.setAttribute('aria-pressed',String(refreshMs===ms));
+  btn.onclick=()=>setRefreshMs(ms);
+  seg.append(btn);
  }
- sel.onchange=()=>setRefreshMs(sel.value);
  const refreshBtn=document.createElement('button');
  refreshBtn.id='quoteRefreshBtn';
  refreshBtn.type='button';
- refreshBtn.textContent='↻ 지금 갱신';
+ refreshBtn.textContent='↻ 갱신';
  refreshBtn.onclick=()=>refreshQuotes(true);
- tools.append(stamp,sel,refreshBtn);
- bar.append(title,statusBadge,tools);
+ tools.append(stamp,seg,refreshBtn);
+ bar.append(titleGroup,tools);
 
  const note=document.createElement('p'),grid=document.createElement('div');
  note.textContent='네이버페이 증권 · 카드를 클릭하면 아래 상세 분석으로 이동합니다. 일봉은 최신 거래일까지 자동 동기화됩니다.';
- note.style.cssText='margin:0 0 10px;color:#52657b;font-size:13px';
+ note.style.cssText='margin:0 0 10px;color:#6b7684;font-size:13px';
  grid.className='quoteGrid';
  const info=document.createElement('details'),summary=document.createElement('summary'),copy=document.createElement('p');
  info.className='quoteInfo';
  info.open=quoteInfoOpen;
  info.ontoggle=()=>{if(info.isConnected)quoteInfoOpen=info.open};
- summary.textContent=(refreshMs?refreshMs/1000+'초':'수동')+' · 안내';
+ summary.textContent='안내';
  copy.textContent='네이버페이 증권의 현지 거래 시각입니다. 카드를 누르면 해당 종목 상세로 이동합니다.';
  info.append(summary,copy);
  for(const t of symbols){
@@ -994,7 +1004,7 @@ async function refreshQuotes(manual=false){
   if(q&&q.status!=='PREOPEN'&&q.change!==null){
    const change=delta;
    change.textContent='  '+(q.change>0?'+':'')+q.change.toFixed(2)+'%';
-   change.style.color=q.change>0?'#be3043':q.change<0?'#2059ad':'inherit';
+   change.style.color=q.change>0?'#f04452':q.change<0?'#3182f6':'inherit';
   }else{
    delta.className+=' quoteMissing';
    delta.textContent='—';
