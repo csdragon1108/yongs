@@ -1,0 +1,23 @@
+{
+  "name": "Stockfolio | 스탁폴리오",
+  "short_name": "스탁폴리오",
+  "start_url": "/",
+  "scope": "/",
+  "display": "browser",
+  "background_color": "#F3F8FA",
+  "theme_color": "#F3F8FA",
+  "icons": [
+    {
+      "src": "/stockfolio-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/stockfolio-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

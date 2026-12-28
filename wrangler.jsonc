@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "stockfolio",
+  "main": "dist/server/index.js",
+  "compatibility_date": "2026-12-28",
+  "workers_dev": true,
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "assets": {
+    "directory": "./web",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "html_handling": "none"
+  },
+  "vars": {
+    "ALLOW_OPEN_ACCESS": "1"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "stockfolio-db",
+      "database_id": "bf0b19e0-5952-4825-991a-7697e36dd13c",
+      "migrations_dir": "drizzle"
+    }
+  ]
+}
