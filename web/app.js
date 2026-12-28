@@ -1476,8 +1476,6 @@ function initMarket(){
  $('switchKR')?.setAttribute('aria-current',kr?'page':'false');
  $('switchUS')?.setAttribute('aria-current',!kr?'page':'false');
  if($('brandLink'))$('brandLink').href='?market='+(kr?'kr':'us');
- if($('linkPullback'))$('linkPullback').href='./pullback.html?market='+(kr?'kr':'us');
- if($('linkBacktest'))$('linkBacktest').href=kr?'./backtest-kr.html':'./backtest-us.html';
  if($('foot'))$('foot').textContent=kr?'단위: 억 원 · 주가 원':'단위: $M · 주가 USD';
  if($('search'))$('search').placeholder=kr?'종목명 · 코드 검색 (/)':'티커 · 종목명 검색 (/)';
  document.title='Stockfolio | '+s+'주식';

@@ -326,7 +326,8 @@ input:focus, textarea:focus {
   flex-direction: column;
   gap: 2px;
 }
-.popover-menu[hidden] { display: none; }
+.popover-menu[hidden],
+.popover-menu > [hidden] { display: none; }
 .popover-refresh {
   display: none;
   align-items: center;
