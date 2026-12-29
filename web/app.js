@@ -70,7 +70,7 @@ function toggleTheme(){
 })();
 
 // ==================== QUANT ENGINE ====================
-function series(quotes){
+function series(quotes,includeWarmup=false){
  let result=[];
  for(let i=0;i<quotes.length;i++){
   let {c,t}=quotes[i],slice=n=>quotes.slice(Math.max(0,i-n+1),i+1),mid=n=>{let a=slice(n);return (Math.max(...a.map(x=>x.h))+Math.min(...a.map(x=>x.l)))/2;};
@@ -84,7 +84,7 @@ function series(quotes){
   let moving=compare(c,m20,10)+compare(c,m60,10)+compare(m20,m60,10)+compare(m20,prev.m20,5)+compare(m60,prev.m60,5);
   Object.assign(r,{a,b,top,bottom,inside,pb5,bb,ichi,moving,ts:Math.round(bb+ichi+moving),lag:old.c,prev20:prev.m20,prev60:prev.m60});
  }
- return result.slice(77);
+ return includeWarmup?result:result.slice(77);
 }
 
 function dipVolume(bars){
@@ -374,7 +374,7 @@ async function autoLoad(t){
    d.heatBars=d.bars.concat((market[t]||[]).filter(x=>x.t>end));
    d.bars=d.heatBars.slice(-340);
    liveHistory.set(t,d.bars);
-   heatCache.delete(t);
+   weeklyCache.delete(t);
    const a=series(d.bars),x=a.at(-1);
    market[t]=d.bars;technical[t]=a;
    const entry=priceState(a);
@@ -405,11 +405,11 @@ async function autoLoad(t){
 }
 function autoRetry(t){if(!autoData.get(t)?.loading)autoLoad(t);}
 
-// ==================== OVERHEAT / PULLBACK STATS ====================
-const heatCache=new Map(),heatHistory=new Map();
-async function extendHeatHistory(t){
- if(!kr||typeof sfHeatSeed==='undefined'||sfHeatSeed.kr.rows[t]||heatHistory.has(t)||typeof fetch!=='function')return;
- heatHistory.set(t,[]);
+// ==================== DAILY AND WEEKLY SIGNALS ====================
+const weeklyCache=new Map(),weeklyHistory=new Map();
+async function extendWeeklyHistory(t){
+ if(!kr||typeof sfHeatSeed==='undefined'||sfHeatSeed.kr.rows[t]||weeklyHistory.has(t)||typeof fetch!=='function')return;
+ weeklyHistory.set(t,[]);
  try{
   const response=await fetch('/api/company?market=kr&ticker='+encodeURIComponent(t),{signal:AbortSignal.timeout(29000)});
   if(!response.ok)return;
@@ -417,72 +417,90 @@ async function extendHeatHistory(t){
   if(data.t!==t||!Array.isArray(data.bars))return;
   const prior=data.bars.filter(b=>b.t<market[t][0].t);
   if(!prior.length||!prior.every((b,i)=>(!i||b.t>prior[i-1].t)&&b.h>=b.c&&b.c>=b.l&&b.l>0))return;
-  heatHistory.set(t,prior);
-  heatCache.delete(t);
-  if(chosen===t&&$('heatReadout'))$('heatReadout').innerHTML=heatContent(t);
+  weeklyHistory.set(t,prior);
+  weeklyCache.delete(t);
+  if(chosen===t)refreshSignal(t);
  }catch{}
 }
-function heatPoint(bar,label,i){
- const hot=label==='과열';
- return {t:bar.t,c:bar.c,i,upper:hot&&bar.c>=bar.hi,goal:label==='상승 중 눌림'||label==='눌림 주의',broken:bar.c<bar.m60};
+// Group exchange-local session dates into Monday-based weeks, never using the open week.
+const weekNumber=t=>Math.floor((Date.parse(t)/86400000+3)/7);
+const marketDay=new Intl.DateTimeFormat('sv-SE',{timeZone:kr?'Asia/Seoul':'America/New_York'});
+function completedWeeks(bars,cutoff){
+ const weeks=[];
+ for(const {t,c,h,l,v} of bars){
+  const week=weekNumber(t);
+  if(week>=cutoff)break;
+  const prior=weeks.at(-1);
+  if(week===prior?.week){
+   prior.h=Math.max(prior.h,h);prior.l=Math.min(prior.l,l);
+   prior.t=t;prior.c=c;prior.v+=v;
+  }else weeks.push({week,t,c,h,l,v});
+ }
+ // A stale midweek snapshot alone cannot confirm that week's last close.
+ const end=weeks.at(-1);
+ if(end&&end.t===bars.at(-1).t&&new Date(end.t).getUTCDay()!==5)weeks.pop();
+ return weeks;
 }
-function heatSeries(t,bars){
- const saved=heatCache.get(t);
- if(saved?.bars===bars)return saved.points;
+function weeklySignal(weeks){
+ if(weeks.length<26)return null;
+ const r=series(weeks.slice(-78),true).at(-1);
+ const m26=avg(weeks.slice(-26).map(x=>x.c));
+ const prev=weeks.length>=27?avg(weeks.slice(-27,-1).map(x=>x.c)):null;
+ const slope=prev===null?'':m26>prev?'상승':m26<prev?'하락':'보합';
+ const gap=100*(r.c/m26-1),side=r.c>m26?'위':r.c<m26?'아래':'동일';
+ const ts=r.ichi==null?null:Math.round(compare(r.c,m26,20)+compare(m26,prev,20)+r.bb+r.ichi);
+ const hot=gap>0&&r.pb>=1;
+ return {...r,m26,slope,side,gap,ts,hot};
+}
+function weeklyFor(t){
+ const bars=liveHistory.get(t)||market[t],cutoff=weekNumber(marketDay.format(new Date()));
+ const close=currentPositions.get(t);
+ const final=close?.basis==='마감'&&weekNumber(close.bar.t)<cutoff?close.bar:null;
+ const saved=weeklyCache.get(t);
+ if(saved?.bars===bars&&saved.cutoff===cutoff&&saved.final===final)return saved.signal;
  const seed=typeof sfHeatSeed==='undefined'?null:sfHeatSeed[kr?'kr':'us'];
- const rows=seed?.rows[t],history=rows?rows.map(([i,c,h,l,v])=>({t:seed.dates[i],c,h,l,v,i})):(heatHistory.get(t)||autoData.get(t)?.heatBars||[]).map((b,i)=>({...b,i}));
- const all=history.filter(b=>b.t<bars[0].t);
- let next=(all.at(-1)?.i??-1)+1;
- for(const b of bars)all.push({...b,i:next++});
- const z=series(all),offset=all.length-z.length,points=[];
- for(let j=24;j<z.length;j++){
-  points.push(heatPoint(z[j],priceState(z.slice(j-24,j+1)).label,all[offset+j].i));
+ const history=seed?.rows[t]?.map(([i,c,h,l,v])=>({t:seed.dates[i],c,h,l,v}))||weeklyHistory.get(t)||autoData.get(t)?.heatBars||[];
+ const all=history.filter(b=>b.t<bars[0].t).concat(bars);
+ if(final&&final.t>=all.at(-1).t){
+  if(final.t===all.at(-1).t)all.pop();
+  all.push(final);
  }
- heatCache.set(t,{bars,points});
- return points;
+ const signal=weeklySignal(completedWeeks(all,cutoff));
+ weeklyCache.set(t,{bars,cutoff,final,signal});
+ return signal;
 }
-function heatStats(points){
- const now=points.at(-1);
- if(!now)return null;
- const start=String(+now.t.slice(0,4)-5)+now.t.slice(4);
- let prev=null,active=null,lastSignal=null,days=0,fall=0,count=0;
- for(const x of points){
-  const trigger=x.upper&&!prev?.upper;
-  prev=x;
-  if(x.t<=start)continue;
-  if(active&&x.i-active.first.i>60)active=null;
-  if(!active&&trigger){active={first:x,peak:x};lastSignal=active;}
-  else if(lastSignal){
-   if(x.c>=lastSignal.peak.c)lastSignal.peak=x;
-   if(active&&(x.goal||x.broken)){
-    if(x.goal&&now.i-active.first.i>=60){days+=x.i-active.peak.i;fall+=100*(x.c/active.peak.c-1);count++;}
-    active=null;
-   }
-  }
- }
- const first=lastSignal?.first,peak=lastSignal?.peak;
- return {now,first,peak,elapsed:first?now.i-first.i:null,change:peak?100*(now.c/peak.c-1):null,
-  count,duration:count?days/count:null,fall:count?fall/count:null,short:points[0].t>start};
+function combinedSignal(label,w){
+ if(!w)return '확정 주봉이 26개 미만이라 일봉만 진단합니다.';
+ const up=w.gap>0&&w.slope==='상승',down=w.gap<0&&w.slope==='하락';
+ if(w.hot&&label==='과열')return '일봉과 주봉이 모두 과열 구간입니다.';
+ if(w.hot)return '직전 주봉은 과열 구간입니다. 현재 일봉은 '+label+' 상태입니다.';
+ if(up&&label==='상승 중 눌림')return '주봉은 상승 추세를 유지하고, 일봉은 눌림 구간입니다.';
+ if(up&&label==='눌림 후 반등')return '주봉 상승 추세 속에서 일봉이 눌림 후 반등했습니다.';
+ if(up&&label==='추세상승')return '일봉과 주봉 모두 상승 추세입니다.';
+ if(down&&label==='추세하락')return '일봉과 주봉 모두 하락 추세입니다.';
+ if(w.gap<0&&['눌림 후 반등','추세상승','과열'].includes(label))return '일봉은 강세지만 직전 주봉은 아직 26주선 아래입니다.';
+ const trend=up?'주봉 상승 추세':down?'주봉 하락 추세':
+  w.gap>0?'주봉은 26주선 위':w.gap<0?'주봉은 26주선 아래':'주봉은 26주선과 일치';
+ return trend+' · 일봉 '+label;
 }
-function heatContent(t){
- const bars=liveHistory.get(t)||market[t],live=currentPositions.get(t);
- if(!bars?.length)return '';
- const data=heatSeries(t,bars),points=data.slice(),provisional=live?.basis==='장중';
- if(live&&(!points.length||live.bar.t>=points.at(-1).t)){
-  if(points.at(-1)?.t===live.bar.t)points.pop();
-  points.push(heatPoint(live.bar,live.entry.label,(points.at(-1)?.i??0)+1));
- }
- const current=heatStats(points);
- if(!current)return '<div class="card-sub">과열 이력 계산용 일봉 부족</div>';
- const stats=provisional?heatStats(data):current;
- const {first,peak,elapsed,change}=current,n=stats?.count||0;
- const range=stats?.short?'가용 기간':'최근 5년';
- const cell=(l,v,s)=>'<div class="heat-cell"><span>'+l+'</span><b>'+v+'</b><small>'+s+'</small></div>';
- return '<div class="heat-grid">'+
-  cell('과열 후 경과'+(provisional?' (장중 잠정)':''),first?elapsed+'일':'—',first?first.t.slice(5)+' 발생':'신호 없음')+
-  cell('고점 대비',peak?fmt(change,2)+'%':'—',peak?rrPrice(peak.c):'—')+
-  cell('평균 조정',n?fmt(stats.duration)+'일':'—',range+' '+n+'건')+
-  cell('평균 낙폭',n?fmt(stats.fall,2)+'%':'—',n?'첫 눌림까지':'완료 사례 없음')+'</div>';
+function signalHTML(t){
+ const live=currentPositions.get(t),d=live?.bar||technical[t].at(-1),label=(live||last(t)).entry.label,w=weeklyFor(t);
+ const row=(key,day,week)=>'<tr><th scope="row">'+key+'</th><td>'+day+'</td><td>'+(week??'—')+'</td></tr>';
+ const band=x=>(x.pb>=1?'상단 이상':x.pb<=0?'하단 이하':x.pb>.5?'중심선 위':x.pb<.5?'중심선 아래':'중심선')+'<small>%B '+fmt(100*x.pb)+'%</small>';
+ const cloud=x=>x?.inside?'구름 '+x.inside:null;
+ const side=m=>d.c>m?'위':d.c<m?'아래':'동일';
+ return '<table class="signal-table" aria-label="일봉과 확정 주봉 비교"><thead><tr><th scope="col">분석 항목</th>'+
+  '<th scope="col">일봉<small>'+d.t+' '+(live?.basis||'종가')+'</small></th>'+
+  '<th scope="col">확정 주봉<small>'+(w?w.t+' 종가':'26주 미만')+'</small></th></tr></thead><tbody>'+
+  row('추세점수','<strong>'+d.ts+'점</strong>',w?.ts!=null?'<strong>'+w.ts+'점</strong>':w?'78주 미만':null)+
+  row('주가 위치',label,w?(w.hot?'과열':'26주선 '+w.side)+'<small>'+pct(w.gap)+'</small>':null)+
+  row('이동평균선','20일선 '+side(d.m20)+'<small>60일선 '+side(d.m60)+'</small>',w?'26주선 '+w.slope+'<small>'+rrPrice(w.m26)+'</small>':null)+
+  row('볼린저밴드',band(d),w?band(w):null)+row('일목균형표',cloud(d),cloud(w))+
+  '</tbody></table><div class="signal-summary"><strong>종합 진단</strong><span>'+combinedSignal(label,w)+'</span></div>';
+}
+function refreshSignal(t){
+ const el=$('signalReadout');
+ if(el&&technical[t]?.length)el.innerHTML=signalHTML(t);
 }
 
 // ==================== LIVE QUOTES & DAILY BARS SYNC ====================
@@ -547,7 +565,7 @@ function applyFreshBars(t,incoming){
     entry,dipVol:entry.label==='상승 중 눌림'?dipVolume(merged):null
    });
   }
-  heatCache.delete(t);
+  weeklyCache.delete(t);
  }
  return true;
 }
@@ -1281,14 +1299,16 @@ function tradeTabHTML(t,b){
  const meter=(label,v,m,desc)=>'<div><div class="meter-row-head"><b>'+label+'</b><strong>'+fmt(v,1)+' / '+m+'</strong></div><div class="meter-bar"><div style="width:'+Math.min(100,v/m*100)+'%"></div></div><div class="meter-desc">'+desc+'</div></div>';
  const dipInfo=b.entry.label==='상승 중 눌림'&&b.dipVol?'<div class="pos-line" style="margin-top:10px"><span class="pill tone-green">눌림 거래량 '+b.dipVol.score+'/10</span><div class="pos-line-body"><div class="pos-line-desc">최근 3일 평균 '+fmt(b.dipVol.recent,0)+'주 (직전 20일 '+fmt(b.dipVol.long,0)+'주 · 직전 3일 '+fmt(b.dipVol.short,0)+'주)</div></div></div>':'';
  const diagCard='<section class="card card-pad">'+
-  '<div class="card-head"><h2>시그널 진단 & 과열 이력</h2><span class="card-sub">'+r.t.replaceAll('-','.')+' 종가 '+rrPrice(r.c)+'</span></div>'+
+  '<div class="card-head"><h2>시그널 진단</h2><span class="card-sub">'+r.t.replaceAll('-','.')+' 종가 '+rrPrice(r.c)+'</span></div>'+
+  '<details class="signal-details"><summary>일봉 상세 · 주봉 계산 기준</summary>'+
+  '<p>주봉은 이번 주를 제외한 종가로 판단합니다. 26주선 대비 위치와 전주 대비 기울기 각 20점, 볼린저밴드 25점, 일목균형표 35점입니다. 26주선 위에서 밴드 상단에 닿거나 넘으면 과열로 표시합니다. 점수와 구름은 78주부터 표시합니다.</p>'+
   '<div id="posCompare" class="pos-compare">'+posCompareHTML(t,b)+'</div>'+
   '<div class="meter-list">'+
    meter('20·60일 이동평균',r.moving,40,'종가 20일선 '+rel(r.c,r.m20)+' · 60일선 '+rel(r.c,r.m60)+' · '+(r.m20>r.m60?'정배열':'역배열')+' (20선 '+slope(r.m20,r.prev20)+', 60선 '+slope(r.m60,r.prev60)+')')+
    meter('볼린저밴드',r.bb,25,'%B '+fmt(100*r.pb)+'% (5일 평균 '+fmt(100*r.pb5)+'%) · 하단 '+rrPrice(r.lo)+' ~ 상단 '+rrPrice(r.hi))+
    meter('일목균형표',r.ichi,35,'구름 '+r.inside+' ('+rrPrice(r.bottom)+' ~ '+rrPrice(r.top)+') · 전환선 '+rel(r.ten,r.base)+' · 선행 '+(r.futureA>r.futureB?'양운':'음운'))+
   '</div>'+dipInfo+
-  '<div id="heatReadout">'+heatContent(t)+'</div>'+
+  '</details><div id="signalReadout">'+signalHTML(t)+'</div>'+
  '</section>';
 
  return chartCard+rrCard+diagCard;
@@ -1553,7 +1573,7 @@ function detail(){
  if(!D)return;
  if(!t){D.innerHTML='<section class="card card-pad"><p style="margin:0;color:var(--text-muted)">좌측에서 종목을 선택해 분석을 시작하세요.</p></section>';return;}
  const b=last(t);
- if(db[t])extendHeatHistory(t);
+ if(db[t])extendWeeklyHistory(t);
  fetchFundamentals(t);
  updateMobileBar(t,b);
 
@@ -1588,7 +1608,7 @@ function render(quoteOnly=false){
   }
   if(detailTab==='trade'){
    if($('posCompare'))$('posCompare').innerHTML=posCompareHTML(chosen,b);
-   if($('heatReadout'))$('heatReadout').innerHTML=heatContent(chosen);
+   refreshSignal(chosen);
    if(rrPlans.has(chosen))rrRefresh();
   }
  }else detail();

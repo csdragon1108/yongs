@@ -1310,21 +1310,42 @@ input:focus, textarea:focus {
   word-break: keep-all;
 }
 
-.heat-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 12px;
+.signal-details { margin: 0 0 10px; font-size: .78rem; color: var(--text-secondary); }
+.signal-details summary { cursor: pointer; width: fit-content; color: var(--accent); font-weight: 650; }
+.signal-details p { line-height: 1.6; word-break: keep-all; }
+.signal-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: .85rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  word-break: keep-all;
 }
-.heat-cell {
-  background: var(--surface-subtle);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 9px 10px;
+.signal-table th, .signal-table td { padding: 9px 4px; border-bottom: 1px solid var(--border); }
+.signal-table thead { background: var(--surface-subtle); }
+.signal-table th:first-child { width: 26%; text-align: left; padding-left: 10px; color: var(--text-secondary); }
+.signal-table small { display: block; margin-top: 2px; font-size: .75rem; font-weight: 500; color: var(--text-muted); }
+.signal-table strong { font-size: 1.05rem; }
+.signal-summary {
+  display: flex;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+  margin-top: 14px;
+  padding: 12px 14px;
+  font-size: .87rem;
+  line-height: 1.55;
+  word-break: keep-all;
 }
-.heat-cell span { display: block; font-size: 0.72rem; color: var(--text-muted); }
-.heat-cell b { display: block; font-size: 1rem; font-weight: 800; margin: 2px 0; }
-.heat-cell small { font-size: 0.71rem; color: var(--text-muted); }
+.signal-summary strong { color: var(--accent); }
+@media (max-width: 520px) {
+  .signal-table { font-size: .76rem; }
+  .signal-table small { font-size: .68rem; }
+  .signal-table th:first-child { padding-left: 3px; }
+  .signal-summary { display: grid; font-size: .81rem; }
+}
 
 /* Memo Card */
 .memo-tags {
@@ -1970,7 +1991,6 @@ dialog.modal.modal-wide {
   .conditions-grid { grid-template-columns: minmax(0, 1fr); }
   .outlook-strip { grid-template-columns: minmax(0, 1fr); }
   .evidence-grid { grid-template-columns: minmax(0, 1fr); }
-  .heat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .consensus-live-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpi-chips-grid { grid-template-columns: minmax(0, 1fr); }
   .editor-grid-2, .editor-grid-3 { grid-template-columns: minmax(0, 1fr); }
