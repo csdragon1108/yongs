@@ -573,14 +573,23 @@ function rrFloor(x){
  return Number((Math.floor(x/tick+1e-8)*tick).toFixed(rrDigits));
 }
 function rrReadStore(){try{return JSON.parse(localStorage.getItem(rrStoreKey)||'{}')||{};}catch{return {};}}
+// Preserve the v1 storage keys so existing manual prices survive the change.
 function rrSavePlan(t,p){
  try{
-  const all=rrReadStore();
-  all[t]={autoEntry:p.autoEntry,entry:p.entry,basis:p.basis,custom:p.custom,mode:p.mode,manual:p.manual};
+  const all=JSON.parse(localStorage.getItem(rrStoreKey)||'{}');
+  all[t]={autoEntry:p.autoEntry,entry:p.entry,basis:'custom',custom:p.target,mode:'manual',manual:p.manual};
   localStorage.setItem(rrStoreKey,JSON.stringify(all));
- }catch{}
+  p.saveFailed=false;
+ }catch{p.saveFailed=true;}
 }
-function rrClearSaved(t){try{const all=rrReadStore();delete all[t];localStorage.setItem(rrStoreKey,JSON.stringify(all));}catch{}}
+function rrClearSaved(t){
+ try{
+  const all=JSON.parse(localStorage.getItem(rrStoreKey)||'{}');
+  delete all[t];
+  localStorage.setItem(rrStoreKey,JSON.stringify(all));
+  return true;
+ }catch{return false;}
+}
 
 function rrPeak(t,bars,annual,end=bars.at(-1).t){
  const cut=new Date(Date.parse(end)-363*86400000).toISOString().slice(0,10);
@@ -634,8 +643,6 @@ function rrSyncTargets(t,p){
  const data=q?.targets||rrTargetData(t,saved,saved===market[t]?technical[t].at(-1):saved.at(-1));
  Object.assign(p,data);
  p.targetStatus=q?.targets?(q.stale?'마지막 조회':q.open?'장중':'마감'):'일봉';
- if(!p.basis)p.basis=p.breakout&&p.atr?'atr':'sixty';
- p.target=rrTargetPrice(p,p.basis);
 }
 function rrUpdateQuotes(symbols,rows){
  for(const t of symbols){
@@ -651,19 +658,37 @@ function rrUpdateQuotes(symbols,rows){
  }
 }
 const rrAutoPrice=t=>rrInput(rrQuotes.get(t)?.price??technical[t].at(-1).c);
-const rrTargets={sixty:'60일 고점',year:'52주 고점',atr:'ATR×3',custom:'직접 입력'};
-const rrOptions={low:'10일 저가',ma:'60일선',percent:'−10%',manual:'직접 입력'};
-function rrTargetPrice(p,kind){
- if(kind==='custom')return p.custom??'';
- if(kind==='atr')return p.atr?rrInput(p.close+3*p.atr):'';
- return rrInput(p[kind]?.h);
+const rrMultiples={up:[3,5,7],down:[1.5,2,2.5]};
+const rrClean=value=>/^(?:\d+\.?\d*|\.\d+)$/.test(value)?String(value):'';
+function rrReference(p,side){
+ const entry=Number(p.entry);
+ if(!rrNumber(entry)||!rrNumber(p.atr))return '—';
+ const delta=(side==='up'?1:-1)*p[side]*p.atr;
+ const price=entry+delta;
+ return rrNumber(price)?rrPrice(price)+' ('+pct(100*delta/entry)+')':'—';
 }
-function rrStop(p){
- if(p.mode==='percent'){const stop=Number(p.entry)*.9;return rrNumber(stop)?String(Number(stop.toFixed(rrDigits+1))):'';}
- return p[p.mode];
+function rrLevels(p){
+ const value=n=>rrNumber(+n)?rrPrice(+n):'—';
+ return [['60일 고점',p.sixty?.h],['52주 고점',p.year?.h],['10일 저가',p.low],['60일선',p.ma],['진입가 −10%',Number(p.entry)*.9]]
+  .map(([label,n])=>'<span>'+label+' <b>'+value(n)+'</b></span>').join('');
+}
+function rrSaveText(p){
+ return p.saveFailed?'저장 실패 · 브라우저 저장 공간을 확인하세요.':'입력값은 이 브라우저에 종목별로 자동 저장됩니다.';
+}
+function rrReferenceHTML(p,side){
+ const title=side==='up'?'목표 참고가':'손절 참고가';
+ const buttons=rrMultiples[side].map(n=>
+  `<button type="button" id="rr-${side}-${n}" aria-pressed="${p[side]===n}" onclick="rrPreview('${side}',${n})">×${n}</button>`).join('');
+ return `<div class="atr-row">
+  <div class="atr-heading"><b>${title}</b><output id="rrPrice-${side}">${rrReference(p,side)}</output></div>
+  <div class="atr-buttons" role="group" aria-label="${title} ATR 배수">${buttons}</div>
+ </div>`;
+}
+function rrMeta(p){
+ return 'ATR(22) '+(rrNumber(p.atr)?rrPrice(p.atr):'자료 부족')+' · '+p.targetDate.replaceAll('-','.')+' '+p.targetStatus;
 }
 function rrDefaults(t){
- const plan={autoEntry:true,entry:rrAutoPrice(t),custom:null,mode:'low',manual:''};
+ const plan={autoEntry:true,entry:rrAutoPrice(t),target:'',manual:'',up:3,down:2,saveFailed:false};
  rrSyncStops(t,plan);rrSyncTargets(t,plan);
  return plan;
 }
@@ -674,11 +699,9 @@ function getPlan(t){
   const saved=rrReadStore()[t];
   if(saved&&typeof saved==='object'){
    if(typeof saved.autoEntry==='boolean')p.autoEntry=saved.autoEntry;
-   if(!p.autoEntry&&typeof saved.entry==='string')p.entry=saved.entry;
-   if(saved.basis&&Object.hasOwn(rrTargets,saved.basis))p.basis=saved.basis;
-   if(saved.custom!=null)p.custom=String(saved.custom);
-   if(saved.mode&&Object.hasOwn(rrOptions,saved.mode))p.mode=saved.mode;
-   if(typeof saved.manual==='string')p.manual=saved.manual;
+   if(!p.autoEntry)p.entry=rrClean(saved.entry);
+   if(saved.basis==='custom')p.target=rrClean(saved.custom);
+   if(saved.mode==='manual')p.manual=rrClean(saved.manual);
   }
   rrPlans.set(t,p);
  }
@@ -687,18 +710,16 @@ function getPlan(t){
  return p;
 }
 function rrCalc(p){
- if(p.basis==='atr'&&!p.target)return {error:'ATR 계산용 일봉이 부족합니다. 다른 목표가 기준을 선택하세요.'};
- if((p.basis==='year'||p.basis==='sixty')&&!p.target)return {error:'고가 자료가 부족합니다. ATR 또는 직접 입력을 선택하세요.'};
- const e=Number(p.entry),s=Number(rrStop(p)),t=Number(p.target);
+ if(!p.entry||!p.target||!p.manual)return {pending:true,error:'진입가, 목표가, 손절가를 입력하면 손익비가 표시됩니다.'};
+ const e=Number(p.entry),s=Number(p.manual),t=Number(p.target);
  if(![e,s,t].every(rrNumber))return {error:'진입가·목표가·손절가에 0보다 큰 숫자를 입력하세요.'};
- if(t<=e)return {error:'목표가가 진입가 이하입니다. ATR×3 또는 직접 입력으로 조정해 보세요.'};
- if(s===e&&p.mode==='low')return {error:'진입가가 10일 저가와 같아 손절폭이 0입니다.'};
+ if(t<=e)return {error:'목표가는 진입가보다 높아야 합니다.'};
  if(s>=e)return {error:'손절가는 진입가보다 낮아야 합니다.'};
  const profit=t-e,loss=e-s,ratio=profit/loss;
- const ceiling=rrFloor(p.mode==='percent'?t/1.2:(t+2*s)/3);
+ const ceiling=rrFloor((t+2*s)/3);
  const grade=ratio>=3-1e-10?'상승 여력 충분':ratio>=2-1e-10?'매수 검토':ratio>=1.5-1e-10?'추가 눌림 대기':'손익비 부족';
  const tone=ratio>=3-1e-10?'green':ratio>=2-1e-10?'check':ratio>=1.5-1e-10?'warm':'red';
- return {ratio,up:100*profit/e,down:100*loss/e,ceiling:ceiling>(p.mode==='percent'?0:s)?ceiling:null,grade,tone};
+ return {ratio,up:100*profit/e,down:100*loss/e,ceiling:ceiling>s?ceiling:null,grade,tone};
 }
 
 // ==================== PERSONAL MEMO STORE ====================
@@ -765,7 +786,7 @@ function renderInteractiveChart(t){
  ][chartView];
  const lines=[['c','var(--text)','종가'],...spec];
  const p=rrPlans.get(t)||getPlan(t);
- const planEntry=Number(p.entry),planTarget=Number(p.target),planStop=Number(rrStop(p));
+ const planEntry=Number(p.entry),planTarget=Number(p.target),planStop=Number(p.manual);
  const overlayPrices=showPlanLines?[planEntry,planTarget,planStop].filter(rrNumber):[];
 
  const w=760,h=310,left=10,right=kr?114:92,top=16,priceBottom=232,volTop=246,volBottom=282;
@@ -1008,7 +1029,7 @@ function readinessHTML(t,b){
  const fVal=rating?.score!=null?'<span class="pill pill-md tone-score'+(rating.score<60?' low':'')+'">'+rating.score+' / 100</span><small style="color:var(--text-muted)">핵심 '+rating.focus.count+'/3</small>':'<span class="pill pill-md tone-gray">'+esc(missing)+'</span>';
  const tVal=pos?'<span class="pill pill-md tone-'+pos.tone+'">'+pos.ts+'점</span><small style="color:var(--text-muted)">'+(live?live.basis:'종가')+'</small>':'—';
  const pVal=pos?'<span class="pill pill-md tone-'+pos.entry.tone+'">'+pos.entry.label+'</span>':'—';
- const rVal=!rr?'—':rr.error?'<span class="pill pill-md tone-warm">조정 필요</span>':'<span class="pill pill-md tone-'+rr.tone+'">'+fmt(rr.ratio,2)+'배</span><small style="color:var(--text-muted)">'+rr.grade+'</small>';
+ const rVal=!rr?'—':rr.pending?'<small>가격 입력 대기</small>':rr.error?'<span class="pill pill-md tone-warm">조정 필요</span>':'<span class="pill pill-md tone-'+rr.tone+'">'+fmt(rr.ratio,2)+'배</span><small style="color:var(--text-muted)">'+rr.grade+'</small>';
  return '<div id="readinessStrip" class="readiness-grid">'+
   '<div class="readiness-cell"><span class="readiness-label">펀더멘털'+(db[t]?'':d?.stale?' · 이전 자료':' · 실적 기반')+'</span><div class="readiness-val">'+fVal+'</div></div>'+
   '<div class="readiness-cell"><span class="readiness-label">추세 강도</span><div class="readiness-val">'+tVal+'</div></div>'+
@@ -1044,12 +1065,13 @@ function heroCardHTML(t,b){
 
 function rrVisualHTML(p){
  const r=rrCalc(p);
+ if(r.pending)return '<div class="rr-prompt">'+r.error+'</div>';
  if(r.error)return '<div class="alert-banner">'+r.error+'</div>';
  const near=[1.5,2,3].find(v=>r.ratio<v-1e-10&&Number(r.ratio.toFixed(2))===v);
  const display=near?fmt(near,2)+'배 미만':fmt(r.ratio,2)+' : 1';
  const totalPct=r.up+r.down||1;
  const lossW=Math.max(10,Math.min(85,r.down/totalPct*100));
- const over=r.down>10.000001&&p.mode!=='percent';
+ const over=r.down>10.000001;
  return '<div class="rr-visual-bar">'+
   '<div class="rr-visual-top">'+
    '<div class="rr-ratio-display"><span class="rr-ratio-num">'+display+'</span><span class="pill pill-md tone-'+r.tone+'">'+r.grade+'</span></div>'+
@@ -1063,7 +1085,7 @@ function rrVisualHTML(p){
 
 function sizingStatsHTML(p){
  const r=rrCalc(p),budget=Number(rrSizing.budget),riskPct=Number(rrSizing.riskPct);
- const e=Number(p.entry),s=Number(rrStop(p)),t=Number(p.target);
+ const e=Number(p.entry),s=Number(p.manual),t=Number(p.target);
  if(r.error||!rrNumber(budget)||!Number.isFinite(riskPct)||riskPct<0||riskPct>100){
   return '<div style="grid-column:1/-1;font-size:.8rem;color:var(--text-muted)">유효한 진입·목표·손절가와 투자 예산을 입력하면 권장 수량이 계산됩니다.</div>';
  }
@@ -1104,15 +1126,6 @@ function tradeTabHTML(t,b){
   '<div id="chartCardBody">'+renderInteractiveChart(t)+'</div>'+
  '</section>';
 
- const targetBtns=Object.entries(rrTargets).map(([k,lbl])=>{
-  const pr=rrTargetPrice(p,k);
-  return '<button type="button" id="rrBasis-'+k+'" aria-pressed="'+(k===p.basis)+'" onclick="rrSetBasis(\''+k+'\')">'+lbl+'<span id="rrQuote-'+k+'">'+(pr?rrPrice(+pr):k==='custom'?'직접':'—')+'</span></button>';
- }).join('');
- const stopBtns=Object.entries(rrOptions).map(([k,lbl])=>{
-  const v=rrStop({...p,mode:k});
-  return '<button type="button" id="rrStop-'+k+'" aria-pressed="'+(k===p.mode)+'" onclick="rrChoose(\''+k+'\')">'+lbl+'<span id="rrStopPrice-'+k+'">'+(rrNumber(+v)?rrPrice(+v):k==='manual'?'직접':'—')+'</span></button>';
- }).join('');
-
  const rrCard='<section class="card card-pad">'+
   '<div class="card-head">'+
    '<h2>매매 플랜 · 손익비 계산기</h2>'+
@@ -1121,13 +1134,19 @@ function tradeTabHTML(t,b){
     '<button type="button" class="btn-ghost" onclick="rrReset()">초기화</button>'+
    '</div>'+
   '</div>'+
-  '<div id="rrVisual">'+rrVisualHTML(p)+'</div>'+
-  '<div class="preset-group"><div class="preset-label">목표가 기준 <small id="rrTargetMeta">'+(p.targetDate?p.targetDate.replaceAll('-','.')+' '+p.targetStatus:'')+'</small></div><div class="preset-btns">'+targetBtns+'</div><div id="rrBreak" class="breakout-banner"'+(p.breakout?'':' hidden')+'>52주 고점 돌파 · ATR×3 목표가를 함께 확인하세요</div></div>'+
-  '<div class="preset-group"><div class="preset-label">손절가 기준</div><div class="preset-btns">'+stopBtns+'</div></div>'+
   '<div class="price-inputs">'+
    '<div class="price-field"><label for="rr-entry">진입가 <span id="rrEntryMode" style="color:var(--accent)">'+(p.autoEntry?'자동':'고정')+'</span></label><input id="rr-entry" type="number" step="any" min="0" value="'+p.entry+'" oninput="rrEdit(\'entry\',this.value)"></div>'+
-   '<div class="price-field"><label for="rr-target">목표가</label><input id="rr-target" type="number" step="any" min="0" value="'+p.target+'" oninput="rrEdit(\'target\',this.value)"></div>'+
-   '<div class="price-field"><label for="rr-manual">손절가</label><input id="rr-manual" type="number" step="any" min="0" value="'+rrStop(p)+'" oninput="rrEdit(\'manual\',this.value)"></div>'+
+   '<div class="price-field"><label for="rr-target">목표가</label><input id="rr-target" type="number" step="any" min="0" placeholder="직접 입력" value="'+p.target+'" oninput="rrEdit(\'target\',this.value)"></div>'+
+   '<div class="price-field"><label for="rr-manual">손절가</label><input id="rr-manual" type="number" step="any" min="0" placeholder="직접 입력" value="'+p.manual+'" oninput="rrEdit(\'manual\',this.value)"></div>'+
+  '</div>'+
+  '<small id="rrSaveState" role="status">'+rrSaveText(p)+'</small>'+
+  '<div id="rrVisual">'+rrVisualHTML(p)+'</div>'+
+  '<div class="scale-strip">'+
+   '<div class="preset-label">ATR 참고가 <small id="rrTargetMeta">'+rrMeta(p)+'</small></div>'+
+   '<p class="atr-note">진입가 기준입니다. 배수를 눌러도 입력한 가격은 바뀌지 않습니다.</p>'+
+   '<div class="atr-grid">'+rrReferenceHTML(p,'up')+rrReferenceHTML(p,'down')+'</div>'+
+   '<div id="rrLevels">'+rrLevels(p)+'</div>'+
+   '<div id="rrBreak" class="breakout-banner"'+(p.breakout?'':' hidden')+'>52주 고점 돌파</div>'+
   '</div>'+
   '<div class="scale-strip"><div class="preset-label">분할매수 참고가 <small>'+(rrNumber(p.scaleATR)?'ATR(14) '+rrPrice(p.scaleATR):'일봉 부족')+'</small></div><div id="rrScale" class="scale-grid">'+scaleGridHTML(p)+'</div></div>'+
  '</section>';
@@ -1386,48 +1405,32 @@ function rrRefresh(){
  if(p.autoEntry&&$('rr-entry')&&$('rr-entry').value!==p.entry)$('rr-entry').value=p.entry;
  if($('rrEntryMode'))$('rrEntryMode').textContent=p.autoEntry?'자동':'고정';
  if($('rrFollow'))$('rrFollow').hidden=p.autoEntry;
- if($('rrTargetMeta'))$('rrTargetMeta').textContent=p.targetDate?p.targetDate.replaceAll('-','.')+' '+p.targetStatus:'';
- for(const k of Object.keys(rrTargets)){
-  if($('rrBasis-'+k))$('rrBasis-'+k).setAttribute('aria-pressed',String(p.basis===k));
-  const pr=rrTargetPrice(p,k);
-  if($('rrQuote-'+k))$('rrQuote-'+k).textContent=pr?rrPrice(+pr):k==='custom'?'직접':'—';
- }
- if(p.basis!=='custom'&&$('rr-target')&&$('rr-target').value!==p.target)$('rr-target').value=p.target;
+ if($('rrTargetMeta'))$('rrTargetMeta').textContent=rrMeta(p);
+ if($('rrSaveState'))$('rrSaveState').textContent=rrSaveText(p);
+ if($('rrLevels'))$('rrLevels').innerHTML=rrLevels(p);
+ for(const side of Object.keys(rrMultiples))rrUpdateReference(p,side);
  if($('rrBreak'))$('rrBreak').hidden=!p.breakout;
- for(const k of Object.keys(rrOptions)){
-  if($('rrStop-'+k))$('rrStop-'+k).setAttribute('aria-pressed',String(p.mode===k));
-  const v=rrStop({...p,mode:k});
-  if($('rrStopPrice-'+k))$('rrStopPrice-'+k).textContent=rrNumber(+v)?rrPrice(+v):k==='manual'?'직접':'—';
- }
- if(p.mode!=='manual'&&$('rr-manual'))$('rr-manual').value=rrStop(p);
  if($('rrVisual'))$('rrVisual').innerHTML=rrVisualHTML(p);
  if($('rrSizingGrid'))$('rrSizingGrid').innerHTML=sizingStatsHTML(p);
  if($('rrScale'))$('rrScale').innerHTML=scaleGridHTML(p);
  if($('readinessStrip'))$('readinessStrip').outerHTML=readinessHTML(chosen,last(chosen));
  if(showPlanLines)refreshChartCard();
 }
-function rrSetBasis(key){
- const p=getPlan(chosen);
- if(key==='custom'&&p.custom===null)p.custom=p.target;
- p.basis=key;p.target=rrTargetPrice(p,key);
- if($('rr-target'))$('rr-target').value=p.target;
- rrSavePlan(chosen,p);rrRefresh();
- if(key==='custom'){$('rr-target')?.focus();$('rr-target')?.select();}
+function rrUpdateReference(p,side){
+ for(const n of rrMultiples[side])$('rr-'+side+'-'+n)?.setAttribute('aria-pressed',String(p[side]===n));
+ const el=$('rrPrice-'+side);
+ if(el)el.textContent=rrReference(p,side);
 }
-function rrChoose(mode){
- const p=getPlan(chosen);
- if(mode==='manual'&&!p.manual)p.manual=rrStop(p);
- p.mode=mode;
- if(mode==='manual'&&$('rr-manual'))$('rr-manual').value=p.manual;
- rrSavePlan(chosen,p);rrRefresh();
- if(mode==='manual'){$('rr-manual')?.focus();$('rr-manual')?.select();}
+function rrPreview(side,multiple){
+ const p=rrPlans.get(chosen);
+ if(!p||!rrMultiples[side]?.includes(multiple))return;
+ p[side]=multiple;
+ rrUpdateReference(p,side);
 }
 function rrEdit(key,value){
  const p=getPlan(chosen);
- p[key]=/^(?:\d+\.?\d*|\.\d+)$/.test(value)?value:'';
+ p[key]=rrClean(value);
  if(key==='entry')p.autoEntry=false;
- if(key==='target'){p.custom=p.target;p.basis='custom';}
- if(key==='manual')p.mode='manual';
  rrSavePlan(chosen,p);rrRefresh();
 }
 function rrFollow(){
@@ -1436,11 +1439,12 @@ function rrFollow(){
  rrSavePlan(chosen,p);rrRefresh();
 }
 function rrReset(){
- rrClearSaved(chosen);
  const p=rrDefaults(chosen);
+ p.saveFailed=!rrClearSaved(chosen);
  rrPlans.set(chosen,p);
  if($('rr-entry'))$('rr-entry').value=p.entry;
  if($('rr-target'))$('rr-target').value=p.target;
+ if($('rr-manual'))$('rr-manual').value=p.manual;
  rrRefresh();
 }
 function rrEditSizing(key,val){
@@ -1474,7 +1478,7 @@ function openGuideModal(){
   '<div class="guide-section"><h3>추세점수 (100점)</h3><p>'+rule+'</p></div>'+
   '<div class="guide-section"><h3>주가 위치 7단계</h3>'+Object.entries(positionRules).map(([k,v])=>'<p><b>'+k+'</b> — '+v+'</p>').join('')+'</div>'+
   '<div class="guide-section"><h3>눌림 거래량 점수 (10점)</h3><p>'+volumeRule+'</p></div>'+
-  '<div class="guide-section"><h3>손익비 계산기</h3><p>예상 손익비 = (목표가 − 진입가) ÷ (진입가 − 손절가). 3배 이상 상승 여력 충분, 2배 이상 매수 검토, 1.5배 이상 추가 눌림 대기, 1.5배 미만 손익비 부족으로 구분합니다.</p></div>');
+  '<div class="guide-section"><h3>손익비 계산기</h3><p>예상 목표가와 손절가는 직접 입력한 값만 사용합니다. ATR 참고가는 진입가에 ATR(22) × 선택 배수를 더하거나 뺀 가격입니다. 진입가를 직접 입력하면 시세가 갱신돼도 고정됩니다.</p><p>손익비 = (목표가 − 진입가) ÷ (진입가 − 손절가). 3배 이상 상승 여력 충분, 2배 이상 매수 검토, 1.5배 이상 추가 눌림 대기, 1.5배 미만 손익비 부족으로 구분합니다.</p></div>');
 }
 function isListed(t){
  return !state.out.includes(t)&&(state.extra.includes(t)||(kr?listKR.includes(t):Object.hasOwn(db,t)));
