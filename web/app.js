@@ -273,7 +273,8 @@ async function fetchFundamentals(t,force=false){
 }
 
 const technical={};
-for(const [t,{rows}] of Object.entries(db)){
+function refreshBaseTicker(t){
+ const {rows}=db[t];
  for(const b of rows){
   b.y=100*(b.r/b.p-1);b.m=100*b.o/b.r;b.gm=100*b.g/b.r;b.cm=100*b.c/b.r;
   if(!kr){b.sm=100*b.s/b.r;b.cr=b.ca/b.cl;b.nm=100*b.n/b.r;b.lr=100*b.l/b.a;}
@@ -294,6 +295,7 @@ for(const [t,{rows}] of Object.entries(db)){
   focus:{accel,improve,rev,count:Number(accel)+Number(improve)+Number(rev.pass),expected:kr?growthEPS(e.forwardEPS,e.ttm):100*(total(e.next)/total(e.trailing)-1)}
  });
 }
+for(const t of Object.keys(db))refreshBaseTicker(t);
 applyAnalysisScores();
 
 // ==================== AUTO COMPANY LOADER & SEARCH ====================
@@ -505,7 +507,7 @@ function refreshSignal(t){
 
 // ==================== LIVE QUOTES & DAILY BARS SYNC ====================
 const currentPositions=new Map(),liveHistory=new Map(),latestQuotes=new Map();
-let quoteKey='',quoteTimer,quoteController,historyCheck=0,barsCheck=0,sessionDate='',lastQuoteTime='';
+let quoteKey='',quoteTimer,quoteController,barsCheck=0,sessionDate='',lastQuoteTime='';
 let refreshMs=(()=>{try{const raw=localStorage.getItem(refreshKey);if(raw===null||raw==='')return 60000;const v=Number(raw);return [0,30000,60000].includes(v)?v:60000;}catch{return 60000;}})();
 
 function syncRefreshUI(){
@@ -585,21 +587,6 @@ async function syncLiveHistory(rows,controller,force=false){
  const changed=sessionDate&&date&&date!==sessionDate;
  if(date)sessionDate=date;
  let anyBarChanged=false;
- if(date&&(force||changed||!historyCheck||Date.now()-historyCheck>=300000)){
-  try{
-   const result=await sfFetch('/api/snapshot?market='+sfMarket,{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(6500)])});
-   if(!controller.signal.aborted&&result.code===200){
-    const updated=new Map();
-    for(const r of result.data.snapshots){
-     if(r.kind!=='bar'||!market[r.ticker]||r.date<=market[r.ticker].at(-1).t)continue;
-     if(!updated.has(r.ticker))updated.set(r.ticker,[]);
-     updated.get(r.ticker).push(r.data);
-    }
-    for(const [t,bars] of updated)if(applyFreshBars(t,bars))anyBarChanged=true;
-    historyCheck=Date.now();
-   }
-  }catch{}
- }
  const symbols=quoteKey?quoteKey.split(','):[];
  const needBars=symbols.filter(t=>{
   const bars=market[t];
@@ -645,6 +632,12 @@ function showQuotes(active){
  if(key===quoteKey)return;
  quoteKey=key;currentPositions.clear();rrQuotes.clear();latestQuotes.clear();
  if(key)refreshQuotes(false);
+}
+
+function refreshNow(){
+ // A user's explicit refresh may synchronize saved data, unlike periodic quotes.
+ if(typeof sfRefreshSaved==='function')void sfRefreshSaved('manual');
+ return refreshQuotes(true);
 }
 
 async function refreshQuotes(manual=false){
@@ -2228,7 +2221,7 @@ if(typeof document!=='undefined'&&document.addEventListener){
    return;
   }
   if(ev.key==='/'){ev.preventDefault();$('search')?.focus();}
-  else if(ev.key==='r'||ev.key==='R'){refreshQuotes(true);}
+  else if(ev.key==='r'||ev.key==='R'){refreshNow();}
   else if(ev.key==='1'){setDetailTab('trade');}
   else if(ev.key==='2'){setDetailTab('analysis');}
   else if(ev.key==='3'){setDetailTab('financial');}

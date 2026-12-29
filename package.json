@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build.mjs",
-    "test": "node scripts/build.mjs && node scripts/test.mjs && node scripts/test-intraday.mjs && node scripts/test-risk.mjs && node scripts/test-watch.mjs && node scripts/test-depth.mjs && node scripts/test-heat.mjs && node scripts/test-volume.mjs && node scripts/test-indices.mjs && node scripts/test-pullback.mjs && node scripts/test-added-stocks.mjs && node scripts/test-company.mjs && node scripts/test-live-sync.mjs && node scripts/test-analyses.mjs"
+    "test": "node scripts/build.mjs && node scripts/test.mjs && node scripts/test-intraday.mjs && node scripts/test-risk.mjs && node scripts/test-watch.mjs && node scripts/test-depth.mjs && node scripts/test-heat.mjs && node scripts/test-volume.mjs && node scripts/test-indices.mjs && node scripts/test-pullback.mjs && node scripts/test-added-stocks.mjs && node scripts/test-company.mjs && node scripts/test-live-sync.mjs && node scripts/test-analyses.mjs && node scripts/test-saved-sync.mjs"
   },
   "engines": {
     "node": ">=22.13.0"

@@ -129,14 +129,14 @@ async function list(db){
  const {results}=await db.prepare('SELECT market,data,rev FROM watchlists').all();
  return Object.fromEntries(results.map(r=>[r.market,{...JSON.parse(r.data),rev:r.rev}]));
 }
-async function loadAnalyses(db,m){
+async function loadAnalyses(db,m,strict=false){
  try{
   const {results}=await db.prepare('SELECT ticker,status,analysis_date,basis_quarter,data,rev,updated_at FROM analyses WHERE market=?').bind(m).all();
   return Object.fromEntries(results.map(r=>{
    const parsed=JSON.parse(r.data||'{}');
    return [r.ticker,{...emptyAnalysis(),...parsed,status:r.status||parsed.status||'unanalyzed',analysisDate:r.analysis_date??parsed.analysisDate??'',basisQuarter:r.basis_quarter??parsed.basisQuarter??'',rev:r.rev,updatedAt:r.updated_at||''}];
   }));
- }catch{return {};}
+ }catch(e){if(strict)throw e;return {};}
 }
 async function ensureAnalysisSlots(db,m,tickers){
  if(!tickers.length)return;
@@ -203,9 +203,12 @@ export default {async fetch(request,env){
    if(!privateUser)return json({error:'Sign in to view the synchronized list'},401);
    const m=url.searchParams.get('market');if(!markets.includes(m))return json({error:'Invalid market'},400);
    const w=await list(env.DB);
+   const analyses=await loadAnalyses(env.DB,m,true);
+   const base={lists:w,analyses,authRequired:Boolean(env?.ADMIN_TOKEN)};
+   // Lightweight cross-device check: no history-table read on idle tabs.
+   if(url.searchParams.get('scope')==='lists')return json(base);
    const {results}=await env.DB.prepare('SELECT ticker,kind,date,data FROM snapshots WHERE market=? AND (kind=\'quarter\' OR date>=?) ORDER BY date').bind(m,new Date(Date.now()-370*86400000).toISOString().slice(0,10)).all();
-   const analyses=await loadAnalyses(env.DB,m);
-   return json({lists:w,snapshots:results.map(r=>({...r,data:JSON.parse(r.data)})),analyses,authRequired:Boolean(env?.ADMIN_TOKEN)});
+   return json({...base,snapshots:results.map(r=>({...r,data:JSON.parse(r.data)}))});
   }
   if(path==='/api/analysis/verify'&&request.method==='POST'){
    if(!isAuthorizedAdmin(request,url,env,privateUser))return json({ok:false,error:'인증키가 올바르지 않습니다.',authRequired:Boolean(env?.ADMIN_TOKEN)},401);

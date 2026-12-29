@@ -39,3 +39,8 @@ npm test
 - **D1 마이그레이션**: `drizzle/0001_watchlists.sql`, `0002_snapshots.sql`, `0003_analyses.sql`, `0004_seed_analyses.sql`
 - **경량 Worker + 정적 자산 서빙**: `worker/index.js`가 D1(`watchlists`, `snapshots`, `analyses`)과 실시간 시세/재무/관리 API(`/api/*`)를 처리하고 허용된 정적 자산(`web/*`)을 서빙합니다.
 - **라이브 URL**: `https://stockfolio.my-tradebook-cc88e3.workers.dev/?market=kr`
+
+## D1 읽기 절감
+- 30초/1분 시세 갱신은 `/api/quotes`와 필요한 `/api/bars`만 호출합니다. 시세 타이머로 D1 전체 스냅샷을 조회하지 않습니다.
+- 저장된 스냅샷(일봉·분기 실적 포함)은 첫 접속, 페이지 복귀(30초 중복 방지), 수동 새로고침에만 조회합니다. 열린 탭의 관심종목·정성 분석은 별도의 15분 경량 동기화(`scope=lists`)로 확인하고, 숨은 탭은 조회하지 않습니다. 수정 응답과 충돌하는 이전 조회는 폐기합니다.
+- D1 스키마와 저장 데이터에는 변경 사항이 없습니다. `node scripts/test-saved-sync.mjs`에서 운영 DB 접속 없이 호출 분리와 경량 라우트 동작을 검사합니다.
