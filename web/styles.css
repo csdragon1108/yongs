@@ -1,4 +1,5 @@
 :root {
+  --workbench-width: 1380px;
   --bg: #f4f6f9;
   --surface: #ffffff;
   --surface-subtle: #f8fafc;
@@ -180,7 +181,7 @@ input:focus, textarea:focus {
 }
 
 .topbar-inner {
-  max-width: 1480px;
+  max-width: var(--workbench-width);
   margin: 0 auto;
   height: 58px;
   padding: 0 20px;
@@ -373,11 +374,11 @@ input:focus, textarea:focus {
 
 /* ==================== WORKBENCH SPLIT LAYOUT ==================== */
 .workbench {
-  max-width: 1480px;
+  max-width: var(--workbench-width);
   margin: 0 auto;
   padding: 16px 20px 44px;
   display: grid;
-  grid-template-columns: 416px minmax(0, 1fr);
+  grid-template-columns: clamp(416px, 35%, 456px) minmax(0, 1fr);
   gap: 20px;
   align-items: start;
 }
@@ -737,6 +738,10 @@ input:focus, textarea:focus {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+@media (min-width: 1081px) {
+  #detail > * + * { margin-top: 12px; }
 }
 
 .mobile-detail-bar {
