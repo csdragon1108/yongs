@@ -92,6 +92,7 @@ const MIME = {
 const env = {
   DB,
   ALLOW_OPEN_ACCESS: process.env.ALLOW_OPEN_ACCESS ?? '1',
+  ...(process.env.ADMIN_TOKEN ? { ADMIN_TOKEN: process.env.ADMIN_TOKEN } : {}),
   ...(process.env.AUTH_TOKEN ? { AUTH_TOKEN: process.env.AUTH_TOKEN } : {}),
   ...(process.env.AUTOMATION_TOKEN ? { AUTOMATION_TOKEN: process.env.AUTOMATION_TOKEN } : {})
 };

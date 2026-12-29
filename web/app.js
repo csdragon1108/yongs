@@ -153,6 +153,125 @@ if(!kr&&!state.watch20261216){
 }
 sfSyncState();
 
+// ==================== QUALITATIVE ANALYSIS MANAGER (SEPARATED FROM QUANT) ====================
+const seedAnalysisCache=new Map();
+const liveFundamentals=new Map();
+const fundamentalsInFlight=new Set();
+const autoData=new Map(),autoQueue=[];
+
+function normalizeQuarterKey(s){
+ if(typeof s!=='string')return '';
+ const m=s.trim().replaceAll('.','-').replaceAll('/','-').match(/^(\d{4})-(\d{2})/);
+ return m?m[1]+'-'+m[2]:'';
+}
+function normalizeIsoDate(s){
+ if(typeof s!=='string')return '';
+ const v=s.trim().replaceAll('.','-').replaceAll('/','-');
+ if(/^\d{4}-\d{2}-\d{2}$/.test(v))return v;
+ const ym=v.match(/^(\d{4})-(\d{2})$/);
+ if(ym)return new Date(Date.UTC(+ym[1],+ym[2],0)).toISOString().slice(0,10);
+ return '';
+}
+function emptyAnalysisObj(){
+ return {status:'unanalyzed',analysisDate:'',basisQuarter:'',sector:'',scores:null,summary:'',opinion:'',next:'',risks:'',notes:['','','','',''],kpiSummary:'',kpis:[],sources:[],rev:0};
+}
+function buildSeedAnalysis(t){
+ if(!db[t])return emptyAnalysisObj();
+ if(seedAnalysisCache.has(t))return seedAnalysisCache.get(t);
+ const rows=db[t].rows,latestRow=rows.at(-1),e=estimates[t],rev=revisions(e.est);
+ const [scores,pe,,,biz,val,event,extraRef]=ratings[t];
+ const [summary,opinion,next]=companyViews[t];
+ const lv=kr?localViews[t]:null;
+ const forecastText=kr
+  ?((t==='034020'||t==='003490'||e.refs)?(lv?.forecast||''):'2027년 예상 EPS는 '+fmt(e.est[2],0)+'원으로 1개월 전 대비 '+pct(rev.d30)+', 3개월 전 대비 '+pct(rev.d60)+'입니다. '+(lv?.forecast||''))
+  :'FY2027 예상 EPS $'+fmt(e.est[2],2)+' (30일 전 대비 '+pct(rev.d30)+', 60일 전 대비 '+pct(rev.d60)+').';
+ const notes=[forecastText.trim(),biz||'',info[t]?.[2]||'',(pe==null?'선행 PER 미확인. ':'선행 PER '+fmt(pe,2)+'배. ')+(val||''),event||''];
+ const k=business[t];
+ const kpis=(k?.metrics||[]).slice(0,12).map(([name,type,vals])=>({name,value:metricValue(vals.at(-1),type),note:''}));
+ const seen=new Set(),sources=[];
+ const addSrc=(label,url)=>{if(typeof url==='string'&&/^https:\/\//.test(url)&&!seen.has(url)){seen.add(url);sources.push({label,url});}};
+ if(latestRow.url)addSrc(kr?'DART 최근 분기 공시':'SEC 최근 분기 공시',latestRow.url);
+ if(kr&&lv?.ir)addSrc('IR / 실적발표 자료',lv.ir);
+ if(!kr&&releases[t])addSrc('IR 실적발표 원문',releases[t]);
+ if(!kr&&extraRef)addSrc('외부 리서치 참고',extraRef);
+ if(kr&&Array.isArray(e.refs))for(const ref of e.refs.slice(0,3))addSrc(ref[1]||'참고 자료',ref[0]);
+ const out={
+  status:'analyzed',
+  analysisDate:normalizeIsoDate((kr&&lv?.analysisDate)||'2026-12-15'),
+  basisQuarter:normalizeIsoDate(latestRow.date),
+  sector:k?.sector||lv?.sector||'',
+  scores:scores.slice(),
+  summary,opinion,next,
+  risks:event||'',
+  notes,
+  kpiSummary:String(k?.read||'').replace(/<[^>]+>/g,'').trim(),
+  kpis,sources,rev:0
+ };
+ seedAnalysisCache.set(t,out);
+ return out;
+}
+function getAnalysis(t){
+ if(typeof sfAnalyses==='object'&&sfAnalyses&&Object.hasOwn(sfAnalyses,t)&&sfAnalyses[t]){
+  return {...emptyAnalysisObj(),...sfAnalyses[t]};
+ }
+ if(db[t])return buildSeedAnalysis(t);
+ return emptyAnalysisObj();
+}
+function getAnalysisScore(t){
+ const a=getAnalysis(t);
+ if(a.status==='analyzed'&&Array.isArray(a.scores)&&a.scores.length===5&&a.scores.every(Number.isFinite)){
+  return Math.round(total(a.scores)*10)/10;
+ }
+ return null;
+}
+function getLatestQuarterDate(t){
+ const dates=[
+  normalizeIsoDate(db[t]?.rows?.at(-1)?.date||''),
+  normalizeIsoDate(autoData.get(t)?.quarters?.at(-1)?.date||''),
+  normalizeIsoDate(liveFundamentals.get(t)?.latestQuarter||'')
+ ].filter(Boolean).sort();
+ return dates.at(-1)||'';
+}
+function needsAnalysisUpdate(t){
+ const a=getAnalysis(t);
+ if(!a||a.status!=='analyzed'||!a.basisQuarter)return false;
+ const latestQ=getLatestQuarterDate(t);
+ if(!latestQ)return false;
+ return normalizeQuarterKey(latestQ)>normalizeQuarterKey(a.basisQuarter);
+}
+function applyAnalysisScores(onlyTicker){
+ const targets=onlyTicker?[onlyTicker]:[...new Set([...Object.keys(db),...Array.from(autoData.keys())])];
+ for(const t of targets){
+  const b=last(t);
+  if(!b)continue;
+  const a=getAnalysis(t);
+  if(a.status==='analyzed'&&Array.isArray(a.scores)&&a.scores.length===5&&a.scores.every(Number.isFinite)){
+   b.parts=a.scores.slice();
+   b.score=Math.round(total(a.scores)*10)/10;
+  }else{
+   b.parts=null;
+   b.score=null;
+  }
+ }
+}
+async function fetchFundamentals(t,force=false){
+ if(!t||typeof fetch!=='function'||location.protocol==='file:')return null;
+ if(!force&&(liveFundamentals.has(t)||fundamentalsInFlight.has(t)))return liveFundamentals.get(t)||null;
+ fundamentalsInFlight.add(t);
+ try{
+  const r=await fetch('/api/fundamentals?market='+(kr?'kr':'us')+'&ticker='+encodeURIComponent(t),{cache:'no-store',signal:AbortSignal.timeout(12000)});
+  if(r.ok){
+   const data=await r.json();
+   liveFundamentals.set(t,data);
+   renderRailOnly();
+   if(chosen===t&&(detailTab==='analysis'||detailTab==='financial'))detail();
+   return data;
+  }
+ }catch{}
+ finally{fundamentalsInFlight.delete(t);}
+ return null;
+}
+
 const technical={};
 for(const [t,{rows}] of Object.entries(db)){
  for(const b of rows){
@@ -175,9 +294,9 @@ for(const [t,{rows}] of Object.entries(db)){
   focus:{accel,improve,rev,count:Number(accel)+Number(improve)+Number(rev.pass),expected:kr?growthEPS(e.forwardEPS,e.ttm):100*(total(e.next)/total(e.trailing)-1)}
  });
 }
+applyAnalysisScores();
 
 // ==================== AUTO COMPANY LOADER & SEARCH ====================
-const autoData=new Map(),autoQueue=[];
 let autoInFlight=0,autoTimer,searchTimer;
 const autoMsg=t=>{const d=autoData.get(t);return d?.loading?'조회 중…':d?.quarters?.length?'자동 조회':d?.securityType==='etf'||d?.securityType==='etn'?'ETF':d?.error||'대기';};
 
@@ -216,6 +335,7 @@ async function autoLoad(t){
   const isFund=d.securityType==='etf'||d.securityType==='etn';
   d.error=d.quarters.length?'':isFund?'ETF/ETN':'재무 미제공';
   autoData.set(t,d);
+  applyAnalysisScores(t);
   logos[t]='https://ssl.pstatic.net/imgstock/fn/real/logo/stock/Stock'+d.id+'.svg';
  }catch(e){
   autoData.set(t,{...prev,loading:false,stale:true,error:e.message==='unknown'?'종목 확인 필요':'조회 실패'});
@@ -923,7 +1043,8 @@ function renderRailOnly(){
   return;
  }
  listEl.innerHTML=shown.map(t=>{
-  const b=last(t),live=currentPositions.get(t),qt=latestQuotes.get(t);
+  const b=last(t),live=currentPositions.get(t),qt=latestQuotes.get(t),a=getAnalysis(t);
+  const sc=getAnalysisScore(t),stale=needsAnalysisUpdate(t);
   const watch=isBuyWatch(t),sel=chosen===t;
   const priceVal=qt?.status==='PREOPEN'&&b?b.price:qt?qt.price:b?.price;
   const chg=qt&&qt.status!=='PREOPEN'&&qt.change!=null?qt.change:null;
@@ -931,10 +1052,11 @@ function renderRailOnly(){
   const chgTxt=chg==null?(b?market[t]?.at(-1)?.t?.slice(5)||'종가':autoMsg(t)):(chg>0?'+':'')+chg.toFixed(2)+'%';
   const pos=live||b;
   const over=qt?.over&&qt.over.price&&Math.abs(qt.over.price-qt.price)>1e-6?overSessionLabel(qt.over)+' '+rrPrice(qt.over.price):'';
+  const qualPill=stale?'<span class="pill tone-warm" title="실적 갱신됨 · 분석 검토 필요">갱신필요</span>':sc!=null?'<span class="pill tone-score'+(sc<60?' low':'')+'">'+sc+'점</span>':'<span class="pill tone-gray">미분석</span>';
   return '<button type="button" role="option" aria-selected="'+sel+'" class="stock-item'+(sel?' is-selected':'')+(watch?' is-watch':'')+'"'+(watch?' title="매수 관심 종목"':'')+' onclick="selectRow(\''+t+'\')">'+
    '<div class="si-left">'+logoHTML(t)+'<div class="si-meta">'+
     '<div class="si-name-row"><span class="si-name">'+esc(autoHeading(t))+'</span><span class="si-code">'+esc(t)+'</span>'+(watch?'<span class="watch-dot" aria-label="매수 관심" title="매수 관심"></span>':'')+'</div>'+
-    '<div class="si-badges">'+(pos?'<span class="pill tone-'+pos.entry.tone+'">'+pos.entry.label+'</span><span class="pill tone-'+pos.tone+'">추세 '+pos.ts+'</span>':'<span class="pill tone-gray">'+autoMsg(t)+'</span>')+(b?.score!=null?'<span class="pill tone-score'+(b.score<60?' low':'')+'">'+b.score+'점</span>':'')+'</div>'+
+    '<div class="si-badges">'+(pos?'<span class="pill tone-'+pos.entry.tone+'">'+pos.entry.label+'</span><span class="pill tone-'+pos.tone+'">추세 '+pos.ts+'</span>':'<span class="pill tone-gray">'+autoMsg(t)+'</span>')+qualPill+'</div>'+
    '</div></div>'+
    '<div class="si-spark">'+sparklineSVG(t)+'</div>'+
    '<div class="si-right"><span class="si-price">'+(priceVal!=null?rrPrice(priceVal):'—')+'</span><span class="si-chg '+chgCls+'">'+chgTxt+'</span>'+(over?'<span class="si-over">'+over+'</span>':'')+'</div>'+
@@ -944,14 +1066,14 @@ function renderRailOnly(){
 
 // ==================== RIGHT STAGE SECTIONS ====================
 function readinessHTML(t,b){
- const live=currentPositions.get(t),pos=live||b;
+ const live=currentPositions.get(t),pos=live||b,sc=getAnalysisScore(t),stale=needsAnalysisUpdate(t);
  const p=b?getPlan(t):null,rr=p?rrCalc(p):null;
- const fVal=b?.score!=null?'<span class="pill pill-md tone-score'+(b.score<60?' low':'')+'">'+b.score+' / 100</span>'+(b.focus?'<small style="color:var(--text-muted)">핵심 '+b.focus.count+'/3</small>':''):'<span class="pill pill-md tone-gray">자동 조회</span>';
+ const fVal=sc!=null?'<span class="pill pill-md tone-score'+(sc<60?' low':'')+'">'+sc+' / 100</span>'+(stale?'<small style="color:var(--warn);font-weight:700">갱신 필요</small>':b?.focus?'<small style="color:var(--text-muted)">핵심 '+b.focus.count+'/3</small>':''):'<span class="pill pill-md tone-gray">미분석</span>';
  const tVal=pos?'<span class="pill pill-md tone-'+pos.tone+'">'+pos.ts+'점</span><small style="color:var(--text-muted)">'+(live?live.basis:'종가')+'</small>':'—';
  const pVal=pos?'<span class="pill pill-md tone-'+pos.entry.tone+'">'+pos.entry.label+'</span>':'—';
  const rVal=!rr?'—':rr.error?'<span class="pill pill-md tone-warm">조정 필요</span>':'<span class="pill pill-md tone-'+rr.tone+'">'+fmt(rr.ratio,2)+'배</span><small style="color:var(--text-muted)">'+rr.grade+'</small>';
  return '<div id="readinessStrip" class="readiness-grid">'+
-  '<div class="readiness-cell"><span class="readiness-label">펀더멘털</span><div class="readiness-val">'+fVal+'</div></div>'+
+  '<div class="readiness-cell"><span class="readiness-label">정성 · 펀더멘털</span><div class="readiness-val">'+fVal+'</div></div>'+
   '<div class="readiness-cell"><span class="readiness-label">추세 강도</span><div class="readiness-val">'+tVal+'</div></div>'+
   '<div class="readiness-cell"><span class="readiness-label">주가 위치</span><div class="readiness-val">'+pVal+'</div></div>'+
   '<div class="readiness-cell"><span class="readiness-label">예상 손익비</span><div class="readiness-val">'+rVal+'</div></div>'+
@@ -959,20 +1081,20 @@ function readinessHTML(t,b){
 }
 
 function heroCardHTML(t,b){
- const qt=latestQuotes.get(t);
+ const qt=latestQuotes.get(t),a=getAnalysis(t),stale=needsAnalysisUpdate(t);
  const priceVal=qt?.status==='PREOPEN'&&b?b.price:qt?qt.price:b?.price;
  const chg=qt&&qt.status!=='PREOPEN'&&qt.change!=null?qt.change:null;
  const chgCls=chg==null?'flat':chg>0?'up':chg<0?'down':'flat';
  const chgTxt=chg==null?'':(chg>0?'+':'')+chg.toFixed(2)+'%';
  const over=qt?.over&&qt.over.price&&Math.abs(qt.over.price-qt.price)>1e-6?'<span class="over-chip">'+overSessionLabel(qt.over)+' '+rrPrice(qt.over.price)+(qt.over.change!=null?' '+(qt.over.change>0?'+':'')+qt.over.change.toFixed(2)+'%':'')+'</span>':'';
- const sector=business[t]?.sector||(autoData.get(t)?.securityType==='etf'?'ETF':'');
+ const sector=a.sector||business[t]?.sector||(autoData.get(t)?.securityType==='etf'?'ETF':'');
  const when=qt?qt.at.slice(0,16).replace('T',' '):(market[t]?.at(-1)?.t?market[t].at(-1).t+' 종가':'');
  const naverLink=kr?'https://finance.naver.com/item/main.naver?code='+t:autoSource(t);
  return '<section class="card card-pad">'+
   '<div class="hero-top">'+
    '<div class="hero-id">'+logoHTML(t,true)+'<div class="hero-name-block">'+
-    '<div class="hero-name-line"><h2>'+esc(autoHeading(t))+'</h2><span class="hero-ticker">'+esc(t)+'</span>'+(sector?'<span class="pill tone-gray">'+esc(sector)+'</span>':'')+(isBuyWatch(t)?'<span class="pill tone-green">매수 관심</span>':'')+'</div>'+
-    '<div class="hero-links"><a href="'+naverLink+'" target="_blank" rel="noopener">네이버 증권 ↗</a>'+(db[t]&&last(t)?.url?'<a href="'+last(t).url+'" target="_blank" rel="noopener">'+(kr?'DART 공시 ↗':'SEC 공시 ↗')+'</a>':'')+'<button type="button" class="btn-ghost" style="padding:2px 7px;font-size:.76rem" onclick="toggle(\''+t+'\')">'+(archive?'관심종목 복원':'목록에서 제외')+'</button></div>'+
+    '<div class="hero-name-line"><h2>'+esc(autoHeading(t))+'</h2><span class="hero-ticker">'+esc(t)+'</span>'+(sector?'<span class="pill tone-gray">'+esc(sector)+'</span>':'')+(isBuyWatch(t)?'<span class="pill tone-green">매수 관심</span>':'')+(a.status==='unanalyzed'?'<span class="pill tone-gray">미분석</span>':'')+(stale?'<span class="pill tone-warm">분석 갱신 필요</span>':'')+'</div>'+
+    '<div class="hero-links"><a href="'+naverLink+'" target="_blank" rel="noopener">네이버 증권 ↗</a>'+(db[t]&&last(t)?.url?'<a href="'+last(t).url+'" target="_blank" rel="noopener">'+(kr?'DART 공시 ↗':'SEC 공시 ↗')+'</a>':'')+'<button type="button" class="btn-ghost" style="padding:2px 8px;font-size:.76rem;color:var(--accent);font-weight:700" onclick="openAnalysisEditor(\''+t+'\')">분석 편집</button><button type="button" class="btn-ghost" style="padding:2px 7px;font-size:.76rem" onclick="toggle(\''+t+'\')">'+(archive?'관심종목 복원':'목록에서 제외')+'</button></div>'+
    '</div></div>'+
    '<div id="heroPriceBox" class="hero-price-box">'+
     '<div class="hero-price-main"><span class="hero-price">'+(priceVal!=null?rrPrice(priceVal):'—')+'</span><span class="hero-chg '+chgCls+'">'+chgTxt+'</span></div>'+
@@ -1098,60 +1220,142 @@ function scoreRingSVG(score){
   '<text x="62" y="79" text-anchor="middle" fill="var(--text-muted)" font-size="11.5">/ 100점</text></svg>';
 }
 
-function analysisTabHTML(t,b){
- if(!db[t]){
-  return '<section class="card card-pad"><div class="card-head"><h2>기업 · 투자포인트 분석</h2><span class="pill tone-gray">자동 조회 종목</span></div>'+
-   '<p style="color:var(--text-secondary);margin:0 0 12px">직접 추가한 종목·ETF는 실시간 시세, 기술적 차트, 손익비 계산, 네이버 분기 실적을 자동으로 연동합니다. 정성 평가 점수와 투자 메모는 ‘내 매매 메모’에 직접 기록해 활용할 수 있습니다.</p>'+
-   '<a class="btn-primary" style="display:inline-block;padding:8px 14px;border-radius:10px;text-decoration:none;font-size:.85rem" href="'+autoSource(t)+'" target="_blank" rel="noopener">네이버 증권 기업정보 보기 ↗</a></section>';
- }
- const f=b.focus,e=estimates[t],rev=f.rev,p=db[t].rows.at(-2);
- const flow=k=>db[t].rows.slice(-3).map(x=>fmt(x[k],Math.abs(x[k])<.1?2:1)+'%').join(' → ');
- const [points,pe,,,biz,val,event]=ratings[t];
- const [title,opinion,next]=companyViews[t];
- const forecastText=kr?((t==='034020'||t==='003490'||e.refs)?localViews[t].forecast:'2027년 예상 EPS는 '+fmt(e.est[2],0)+'원으로 1개월 전 대비 '+pct(rev.d30)+', 3개월 전 대비 '+pct(rev.d60)+'입니다. '+(localViews[t].forecast||'')):'FY2027 예상 EPS $'+fmt(e.est[2],2)+' (30일 전 대비 '+pct(rev.d30)+', 60일 전 대비 '+pct(rev.d60)+').';
- const notes=[forecastText,biz,info[t][2],(pe==null?'선행 PER 미확인. ':'선행 PER '+fmt(pe,2)+'배. ')+val,event];
+function liveConsensusStripHTML(t){
+ const fd=liveFundamentals.get(t);
+ if(!fd)return '';
+ const c=fd.consensus||{};
+ const items=[];
+ if(fd.latestQuarter)items.push(['최신 검증 분기',fd.latestQuarter.replaceAll('-','.'),'네이버 공시 실적']);
+ if(c.forwardPER!=null)items.push(['추정 PER',fmt(c.forwardPER,2)+'배',c.forwardEPS!=null?'추정 EPS '+rrPrice(c.forwardEPS):'컨센서스']);
+ else if(c.trailingPER!=null)items.push(['PER (TTM)',fmt(c.trailingPER,2)+'배',c.trailingEPS!=null?'EPS '+rrPrice(c.trailingEPS):'최근 결산']);
+ if(c.priceTargetMean!=null)items.push(['목표주가 평균',rrPrice(c.priceTargetMean),c.priceTargetLow!=null&&c.priceTargetHigh!=null?rrPrice(c.priceTargetLow)+'~'+rrPrice(c.priceTargetHigh):(c.updatedAt||'컨센서스')]);
+ if(c.recommMean!=null)items.push(['투자의견 평균',fmt(c.recommMean,2)+' / 5.0',c.updatedAt?c.updatedAt.replaceAll('-','.')+' 기준':'애널리스트 집계']);
+ if(!items.length)return '';
+ return '<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">'+
+  '<div class="card-head" style="margin-bottom:8px"><h3 style="margin:0;font-size:.86rem;font-weight:800;color:var(--text-secondary)">최신 자동 갱신 수치 · 컨센서스 <span class="pill tone-green" style="font-size:.68rem">자동 검증</span></h3>'+
+   '<div style="display:flex;gap:8px;align-items:center"><a style="font-size:.76rem" href="'+esc(fd.sourceUrl)+'" target="_blank" rel="noopener">네이버 재무 ↗</a><button type="button" class="btn-ghost" style="padding:2px 7px;font-size:.74rem" onclick="fetchFundamentals(\''+t+'\',true)">수치 갱신 ↻</button></div>'+
+  '</div>'+
+  '<div class="consensus-live-grid">'+items.slice(0,4).map(([l,v,s])=>'<div class="consensus-tile"><span>'+l+'</span><b>'+v+'</b><small>'+s+'</small></div>').join('')+'</div>'+
+ '</div>';
+}
 
- const scoreCard='<section class="card card-pad">'+
-  '<div class="card-head"><h2>종합 스코어카드 & 핵심 3조건</h2><span class="pill pill-md tone-score">핵심 '+f.count+' / 3 충족</span></div>'+
-  '<div class="score-hero">'+
-   '<div class="score-ring-wrap">'+scoreRingSVG(b.score)+'<small>'+((kr&&localViews[t]?.analysisDate)||'2026.12.15')+' 평가 기준</small></div>'+
+function analysisTabHTML(t,b){
+ const a=getAnalysis(t),sc=getAnalysisScore(t),stale=needsAnalysisUpdate(t),latestQ=getLatestQuarterDate(t);
+ const staleBanner=stale?'<div class="stale-banner"><div><b>분석 갱신 필요</b> · 최신 검증 실적 분기(<b>'+latestQ.replaceAll('-','.')+'</b>)가 반영되었습니다. 기존 투자 의견(기준: '+a.basisQuarter.replaceAll('-','.')+')은 자동으로 덮어쓰지 않고 유지했습니다.</div><button type="button" class="btn-primary" style="padding:6px 12px;font-size:.8rem" onclick="openAnalysisEditor(\''+t+'\')">분석 갱신하기</button></div>':'';
+
+ // 1) Auto-refreshed Quantitative Card (Core 3 Conditions + Consensus + Annual Outlook)
+ let quantCard='';
+ if(db[t]){
+  const f=b.focus,e=estimates[t],rev=f.rev,p=db[t].rows.at(-2);
+  const flow=k=>db[t].rows.slice(-3).map(x=>fmt(x[k],Math.abs(x[k])<.1?2:1)+'%').join(' → ');
+  let outlookHTML='';
+  if(kr&&localViews[t]?.outlook&&(localViews[t].outlookLabel||e.valueAsOf==='2026-12-21')){
+   const v=localViews[t],[[a1,b1],[c1,d1]]=v.outlook,unit=t==='000660'?'조 원':'억 원',money=n=>fmt(n/(unit==='조 원'?10000:1),unit==='조 원'?1:0),m=100*(d1/c1-b1/a1);
+   outlookHTML='<div style="margin-top:14px"><div class="card-head" style="margin-bottom:8px"><h3 style="margin:0;font-size:.9rem;font-weight:800">연간 실적 전망</h3><span class="card-sub">'+(v.outlookLabel||'FnGuide · '+e.valueAsOf)+' · '+unit+'</span></div><div class="table-scroll"><table class="data-table"><thead><tr><th>연결 기준</th><th>2026 예상</th><th>2027 예상</th><th>증감</th></tr></thead><tbody><tr><td>매출</td><td>'+money(a1)+'</td><td class="latest">'+money(c1)+'</td><td>'+pct(100*(c1/a1-1))+'</td></tr><tr><td>영업이익</td><td>'+money(b1)+'</td><td class="latest">'+money(d1)+'</td><td>'+pct(100*(d1/b1-1))+'</td></tr><tr><td>영업이익률</td><td>'+fmt(100*b1/a1)+'%</td><td class="latest">'+fmt(100*d1/c1)+'%</td><td>'+(m>0?'+':'')+fmt(m)+'%p</td></tr></tbody></table></div></div>';
+  }
+  quantCard='<section class="card card-pad">'+
+   '<div class="card-head"><h2>핵심 3조건 & 실적 · 컨센서스 <span class="pill tone-green" style="font-size:.7rem">자동 수치</span></h2><span class="pill pill-md tone-score">핵심 '+f.count+' / 3 충족</span></div>'+
+   '<div class="conditions-grid">'+
+    '<div class="cond-card"><div class="cond-head"><b>성장 가속</b><span class="pill tone-'+(f.accel?'green':b.y<p.y?'red':'gray')+'">'+(f.accel?'가속':b.y<p.y?'둔화':b.y<=0?'역성장':'유지')+'</span></div><div class="cond-sub">매출 YoY · 최근 3분기</div><div class="cond-trail">'+flow('y')+'</div></div>'+
+    '<div class="cond-card"><div class="cond-head"><b>수익성 개선</b><span class="pill tone-'+(f.improve?'green':b.m<p.m?'red':'gray')+'">'+(f.improve?'개선':b.m<p.m?'하락':'유지')+'</span></div><div class="cond-sub">영업이익률 · 최근 3분기</div><div class="cond-trail">'+flow('m')+'</div></div>'+
+    '<div class="cond-card"><div class="cond-head"><b>컨센서스 상향</b><span class="pill tone-'+(rev.pass?'green':rev.name==='하향'?'red':'gray')+'">'+rev.name+'</span></div><div class="cond-sub">'+(kr?'2027 EPS · 3M→1M→현재':'FY27 EPS · 60D→30D→현재')+'</div><div class="cond-trail">'+e.est.map(v=>v==null?'—':kr?fmt(v,0)+'원':'$'+fmt(v,2)).join(' → ')+'</div></div>'+
+   '</div>'+
+   '<div class="outlook-strip"><div>향후 12M 예상 EPS 성장 <b>'+(typeof f.expected==='string'?f.expected:pct(f.expected))+'</b></div><div>'+(kr?'1개월':'30일')+' 전망 변화 <b>'+pct(rev.d30)+'</b></div><div>'+(kr?'3개월':'60일')+' 전망 변화 <b>'+pct(rev.d60)+'</b></div></div>'+
+   liveConsensusStripHTML(t)+
+   outlookHTML+
+  '</section>';
+ }else{
+  const fd=liveFundamentals.get(t);
+  const autoQ=fd?.quarters?.length?fd.quarters:(autoData.get(t)?.quarters||[]);
+  const latestRev=autoQ.at(-1)?.r,prevRev=autoQ.at(-2)?.r,yoyRev=autoQ.length>=5&&autoQ[0]?.r>0?100*(latestRev/autoQ[0].r-1):null;
+  const latestM=autoQ.at(-1)?.m,prevM=autoQ.at(-2)?.m;
+  quantCard='<section class="card card-pad">'+
+   '<div class="card-head"><h2>실적 · 컨센서스 요약 <span class="pill tone-green" style="font-size:.7rem">자동 조회</span></h2><button type="button" class="btn-ghost" style="padding:3px 8px;font-size:.76rem" onclick="fetchFundamentals(\''+t+'\',true)">수치 갱신 ↻</button></div>'+
+   '<div class="outlook-strip">'+
+    '<div>최신 실적 분기 <b>'+(latestQ?latestQ.replaceAll('-','.'):'확인 중')+'</b></div>'+
+    '<div>최근 매출 '+(yoyRev!=null?'(YoY)':'')+' <b>'+(latestRev!=null?fmt(latestRev,kr?0:1)+(yoyRev!=null?' ('+pct(yoyRev)+')':''):'—')+'</b></div>'+
+    '<div>영업이익률 변화 <b>'+(latestM!=null&&prevM!=null?fmt(prevM,1)+'% → '+fmt(latestM,1)+'%':'—')+'</b></div>'+
+   '</div>'+
+   liveConsensusStripHTML(t)+
+  '</section>';
+ }
+
+ // 2) Managed Qualitative Analysis Card (D1-backed, editable directly or via GPT/Gemini JSON paste)
+ const peVal=db[t]?ratings[t]?.[1]:liveFundamentals.get(t)?.consensus?.forwardPER;
+ const statusPill=stale?'<span class="pill tone-warm">분석 갱신 필요</span>':a.status==='analyzed'?'<span class="pill tone-green">분석 완료</span>':'<span class="pill tone-gray">미분석</span>';
+ const metaRow='<div class="analysis-meta-row">'+
+  '<div class="analysis-meta-items">'+
+   '<span>분석일 <b>'+(a.analysisDate?a.analysisDate.replaceAll('-','.'):'미기재')+'</b></span>'+
+   '<span>실적 기준 <b>'+(a.basisQuarter?a.basisQuarter.replaceAll('-','.'):'미기재')+'</b></span>'+
+   (a.rev?'<span>클라우드 D1 <b>v'+a.rev+'</b></span>':'<span>기본 데이터</span>')+
+  '</div>'+
+  '<div style="display:flex;gap:6px;flex-wrap:wrap">'+
+   '<button type="button" class="btn-ghost" style="padding:4px 9px;font-size:.78rem" onclick="openAnalysisEditor(\''+t+'\',\'ai\')">AI 반영</button>'+
+   '<button type="button" class="btn-primary" style="padding:4px 11px;font-size:.78rem" onclick="openAnalysisEditor(\''+t+'\',\'form\')">분석 편집</button>'+
+  '</div>'+
+ '</div>';
+
+ let qualBody='';
+ if(a.status!=='analyzed'){
+  qualBody='<div class="unanalyzed-box">'+
+   '<h3>아직 정성 분석이 등록되지 않았습니다</h3>'+
+   '<p>이 종목의 정성 분석 저장 공간이 준비되어 있습니다. 직접 투자 의견과 점수를 입력하거나, ChatGPT·Gemini에 분석을 요청해 결과 JSON을 바로 붙여넣어 D1에 저장할 수 있습니다.</p>'+
+   '<div class="unanalyzed-actions">'+
+    '<button type="button" class="btn-primary" onclick="openAnalysisEditor(\''+t+'\',\'form\')">직접 분석 작성</button>'+
+    '<button type="button" onclick="openAnalysisEditor(\''+t+'\',\'ai\')">AI 분석 요청 · JSON 반영</button>'+
+   '</div>'+
+  '</div>';
+ }else{
+  const pts=Array.isArray(a.scores)&&a.scores.length===5?a.scores:null;
+  const scoreSection=pts?'<div class="score-hero">'+
+   '<div class="score-ring-wrap">'+scoreRingSVG(sc)+'<small>'+(a.analysisDate?a.analysisDate.replaceAll('-','.')+' 평가 기준':'평가 기준일 미기재')+'</small></div>'+
    '<div class="meter-list">'+keys.map((name,i)=>{
-    const part=b.parts[i],ratio=part/max[i],col=ratio>=.85?'var(--pass)':ratio<.7?'var(--warn)':'var(--accent)';
+    const part=pts[i],ratio=part/max[i],col=ratio>=.85?'var(--pass)':ratio<.7?'var(--warn)':'var(--accent)';
     return '<div><div class="meter-row-head"><b>'+name+'</b><strong>'+part+' / '+max[i]+'</strong></div><div class="meter-bar"><div style="width:'+100*ratio+'%;background:'+col+'"></div></div></div>';
    }).join('')+'</div>'+
-  '</div>'+
-  '<div class="conditions-grid">'+
-   '<div class="cond-card"><div class="cond-head"><b>성장 가속</b><span class="pill tone-'+(f.accel?'green':b.y<p.y?'red':'gray')+'">'+(f.accel?'가속':b.y<p.y?'둔화':b.y<=0?'역성장':'유지')+'</span></div><div class="cond-sub">매출 YoY · 최근 3분기</div><div class="cond-trail">'+flow('y')+'</div></div>'+
-   '<div class="cond-card"><div class="cond-head"><b>수익성 개선</b><span class="pill tone-'+(f.improve?'green':b.m<p.m?'red':'gray')+'">'+(f.improve?'개선':b.m<p.m?'하락':'유지')+'</span></div><div class="cond-sub">영업이익률 · 최근 3분기</div><div class="cond-trail">'+flow('m')+'</div></div>'+
-   '<div class="cond-card"><div class="cond-head"><b>컨센서스 상향</b><span class="pill tone-'+(rev.pass?'green':rev.name==='하향'?'red':'gray')+'">'+rev.name+'</span></div><div class="cond-sub">'+(kr?'2027 EPS · 3M→1M→현재':'FY27 EPS · 60D→30D→현재')+'</div><div class="cond-trail">'+e.est.map(v=>v==null?'—':kr?fmt(v,0)+'원':'$'+fmt(v,2)).join(' → ')+'</div></div>'+
-  '</div>'+
-  '<div class="outlook-strip"><div>향후 12M 예상 EPS 성장 <b>'+(typeof f.expected==='string'?f.expected:pct(f.expected))+'</b></div><div>'+(kr?'1개월':'30일')+' 전망 변화 <b>'+pct(rev.d30)+'</b></div><div>'+(kr?'3개월':'60일')+' 전망 변화 <b>'+pct(rev.d60)+'</b></div></div>'+
- '</section>';
+  '</div>':'';
 
- let outlookHTML='';
- if(kr&&localViews[t]?.outlook&&(localViews[t].outlookLabel||e.valueAsOf==='2026-12-21')){
-  const v=localViews[t],[[a,b1],[c,d]]=v.outlook,unit=t==='000660'?'조 원':'억 원',money=n=>fmt(n/(unit==='조 원'?10000:1),unit==='조 원'?1:0),m=100*(d/c-b1/a);
-  outlookHTML='<div style="margin-top:16px"><div class="card-head" style="margin-bottom:8px"><h2>연간 실적 전망</h2><span class="card-sub">'+(v.outlookLabel||'FnGuide · '+e.valueAsOf)+' · '+unit+'</span></div><div class="table-scroll"><table class="data-table"><thead><tr><th>연결 기준</th><th>2026 예상</th><th>2027 예상</th><th>증감</th></tr></thead><tbody><tr><td>매출</td><td>'+money(a)+'</td><td class="latest">'+money(c)+'</td><td>'+pct(100*(c/a-1))+'</td></tr><tr><td>영업이익</td><td>'+money(b1)+'</td><td class="latest">'+money(d)+'</td><td>'+pct(100*(d/b1-1))+'</td></tr><tr><td>영업이익률</td><td>'+fmt(100*b1/a)+'%</td><td class="latest">'+fmt(100*d/c)+'%</td><td>'+(m>0?'+':'')+fmt(m)+'%p</td></tr></tbody></table></div></div>';
+  const thesisSection='<div class="thesis-callout">'+
+   '<h3>'+esc(a.summary||'핵심 요약 미기재')+'</h3>'+
+   (a.opinion?'<p>'+esc(a.opinion).replaceAll('\n','<br>')+'</p>':'')+
+   (a.next?'<div class="thesis-next"><b>다음 실적 체크포인트</b>'+esc(a.next).replaceAll('\n','<br>')+'</div>':'')+
+   (a.risks?'<div class="risk-callout"><b>핵심 리스크</b>'+esc(a.risks).replaceAll('\n','<br>')+'</div>':'')+
+  '</div>';
+
+  const notesArr=Array.isArray(a.notes)?a.notes:[];
+  const hasNotes=notesArr.some(Boolean);
+  const evidenceSection=hasNotes?'<div class="evidence-grid">'+keys.map((k,i)=>'<div class="evidence-item"><div class="evidence-item-head"><b>'+k+'</b>'+(pts?'<span class="pill tone-score">'+pts[i]+' / '+max[i]+'</span>':'')+'</div><p>'+(notesArr[i]?esc(notesArr[i]).replaceAll('\n','<br>'):'<span style="color:var(--text-muted)">근거 미기재</span>')+'</p></div>').join('')+'</div>':'';
+
+  const kpiSection=(a.kpiSummary||a.kpis?.length)?'<div style="margin-top:16px">'+
+   '<div class="card-head" style="margin-bottom:6px"><h3 style="margin:0;font-size:.9rem;font-weight:800">핵심 KPI 점검</h3>'+(a.sector?'<span class="card-sub">'+esc(a.sector)+'</span>':'')+'</div>'+
+   (a.kpiSummary?'<p style="margin:0 0 8px;font-size:.84rem;color:var(--text-secondary);line-height:1.55">'+esc(a.kpiSummary)+'</p>':'')+
+   (a.kpis?.length?'<div class="kpi-chips-grid">'+a.kpis.slice(0,9).map(x=>'<div class="kpi-chip-card"><span>'+esc(x.name)+'</span><b>'+esc(x.value||'—')+'</b>'+(x.note?'<small>'+esc(x.note)+'</small>':'')+'</div>').join('')+'</div>':'')+
+  '</div>':'';
+
+  const srcSection=a.sources?.length?'<div class="sources-strip"><span>출처 링크</span>'+a.sources.map(s=>'<a class="source-link-pill" href="'+esc(s.url)+'" target="_blank" rel="noopener">'+esc(s.label||'출처')+' ↗</a>').join('')+'</div>':'';
+
+  qualBody=scoreSection+thesisSection+evidenceSection+kpiSection+srcSection;
  }
 
- const thesisCard='<section class="card card-pad">'+
-  '<div class="card-head"><h2>핵심 투자 의견 & 체크포인트</h2><span class="card-sub">'+(pe!=null?'선행 PER '+fmt(pe,2)+'배':'선행 PER 미확인')+'</span></div>'+
-  '<div class="thesis-callout"><h3>'+title+'</h3><p>'+opinion+'</p><div class="thesis-next"><b>다음 실적 체크포인트</b>'+next+'</div></div>'+
-  '<div class="evidence-grid">'+keys.map((k,i)=>'<div class="evidence-item"><div class="evidence-item-head"><b>'+k+'</b><span class="pill tone-score">'+points[i]+' / '+max[i]+'</span></div><p>'+notes[i]+'</p></div>').join('')+'</div>'+
-  outlookHTML+
+ const qualCard='<section class="card card-pad">'+
+  '<div class="card-head"><h2>종합 스코어카드 · 정성 분석 '+statusPill+'</h2><span class="card-sub">'+(peVal!=null?'선행 PER '+fmt(peVal,2)+'배':'선행 PER 미확인')+'</span></div>'+
+  metaRow+
+  qualBody+
  '</section>';
 
- return scoreCard+thesisCard;
+ return staleBanner+qualCard+quantCard;
 }
 
 function autoFinancial(t,preview=false){
- const d=autoData.get(t)||{},q=d.quarters||[],isFund=d.securityType==='etf'||d.securityType==='etn';
+ const d=autoData.get(t)||{},fd=liveFundamentals.get(t);
+ const q=fd?.quarters?.length?fd.quarters:(d.quarters||[]);
+ const isFund=d.securityType==='etf'||d.securityType==='etn';
  const when=d.loading?'조회 중…':d.stale&&q.length?'재조회 실패 · 이전 자료':d.error;
- const head='<div class="card-head"><h2>'+esc(autoHeading(t))+' · '+(isFund?'ETF 정보':'분기 실적')+'</h2><button type="button" class="btn-ghost" onclick="autoRetry(\''+t+'\')">다시 조회</button></div>';
+ const head='<div class="card-head"><h2>'+esc(autoHeading(t))+' · '+(isFund?'ETF 정보':'분기 실적')+'</h2><button type="button" class="btn-ghost" onclick="autoRetry(\''+t+'\');fetchFundamentals(\''+t+'\',true)">다시 조회</button></div>';
  if(!q.length)return head+'<p style="color:var(--text-secondary);margin:0">'+(isFund?'ETF/ETN은 실시간 시세·인터랙티브 차트·손익비 계산을 지원합니다.':(when||'재무 자료 없음'))+'</p>'+(preview?'<p style="margin:8px 0 0;font-weight:700">'+(d.b?'추세 '+d.b.ts+'점 · '+d.b.entry.label+' · 손익비 계산 가능':'일봉 확인 중')+'</p>':'');
  const labels=kr?{r:'매출',o:'영업이익',m:'영업이익률 (%)',n:'순이익',eps:'EPS (원)',roe:'ROE (%)',debt:'부채비율 (%)',per:'PER (배)',pbr:'PBR (배)'}:{r:'매출',ebit:'EBIT',ebitda:'EBITDA',n:'순이익',roa:'ROA (%)',pbr:'PBR (배)'};
  const tr=(key,title)=>'<tr><td>'+title+'</td>'+q.map((x,i)=>'<td'+(i===q.length-1?' class="latest"':'')+'>'+fmt(x[key],kr&&['r','o','n','eps'].includes(key)?0:2)+'</td>').join('')+'</tr>';
- return head+'<div class="table-scroll"><table class="data-table"><thead><tr><th>항목 ('+(kr?'억 원':'$M')+')</th>'+q.map(x=>'<th>'+x.date+'</th>').join('')+'</tr></thead><tbody>'+Object.entries(labels).filter(([k])=>q.some(x=>x[k]!=null)).map(([k,l])=>tr(k,l)).join('')+'</tbody></table></div>'+
+ return head+'<div class="table-scroll"><table class="data-table"><thead><tr><th>항목 ('+(kr?'억 원':'$M')+')</th>'+q.map(x=>'<th>'+esc(x.label||x.date)+'</th>').join('')+'</tr></thead><tbody>'+Object.entries(labels).filter(([k])=>q.some(x=>x[k]!=null)).map(([k,l])=>tr(k,l)).join('')+'</tbody></table></div>'+
   (preview?'<p style="margin:10px 0 0;font-weight:700;color:var(--accent)">'+(d.b?'추세 '+d.b.ts+'점 · '+d.b.entry.label+' · 손익비 계산 가능':'추세 계산용 일봉 부족')+'</p>':'');
 }
 
@@ -1168,7 +1372,7 @@ function buildCompareTable(t,metrics,links){
 }
 
 function financialTabHTML(t){
- if(!db[t])return '<section class="card card-pad">'+autoFinancial(t)+'</section>';
+ if(!db[t])return '<section class="card card-pad">'+autoFinancial(t)+liveConsensusStripHTML(t)+'</section>';
  const rows=db[t].rows;
  const trendCard='<section id="salesCard" class="card card-pad">'+
   '<div class="card-head"><h2>5분기 실적 추이 · '+fields[metric]+'</h2>'+
@@ -1185,12 +1389,23 @@ function financialTabHTML(t){
  const fStrip='<div class="forward-strip"><span>선행 PER <b>'+(peVal!=null?fmt(peVal,2)+'배':'미확인')+'</b> · 단위 '+(kr?'억 원':'백만 달러')+' · 결산일 클릭 시 공시 원문</span><a href="'+(kr?krSource(t):'https://stockanalysis.com/stocks/'+t.toLowerCase()+'/financials/ratios/?p=quarterly')+'" target="_blank" rel="noopener">밸류에이션 출처 ↗</a></div>';
  const finCard='<section class="card"><div class="card-pad" style="padding-bottom:8px"><div class="card-head" style="margin-bottom:10px"><h2>핵심 재무지표 (5분기)</h2></div>'+fStrip+'</div>'+buildCompareTable(t,metrics,null)+'<button type="button" class="expand-btn" onclick="this.closest(\'section\').classList.toggle(\'show-extra\');this.textContent=this.closest(\'section\').classList.contains(\'show-extra\')?\'− 보조지표 접기\':\'＋ 보조지표 더보기 (영업현금흐름 · ROE 등)\'">＋ 보조지표 더보기 (영업현금흐름 · ROE 등)</button></section>';
 
+ let liveFinCard='';
+ const fd=liveFundamentals.get(t);
+ if(fd?.quarters?.length&&(normalizeQuarterKey(fd.latestQuarter)>normalizeQuarterKey(rows.at(-1).date)||fd.nextQuarterEst)){
+  const qLabels=kr?{r:'매출',o:'영업이익',m:'영업이익률 (%)',n:'순이익',eps:'EPS (원)',roe:'ROE (%)'}:{r:'매출',ebit:'EBIT',ebitda:'EBITDA',n:'순이익',roa:'ROA (%)'};
+  const qRows=fd.nextQuarterEst?[...fd.quarters,fd.nextQuarterEst]:fd.quarters;
+  liveFinCard='<section class="card card-pad"><div class="card-head"><h2>최신 자동 갱신 실적 · 컨센서스 <span class="pill tone-green" style="font-size:.7rem">네이버 검증</span></h2><a style="font-size:.78rem" href="'+esc(fd.sourceUrl)+'" target="_blank" rel="noopener">원문 확인 ↗</a></div>'+
+   '<div class="table-scroll"><table class="data-table"><thead><tr><th>항목 ('+(kr?'억 원':'$M')+')</th>'+qRows.map(x=>'<th>'+esc(x.label)+(x.isConsensus?' (E)':'')+'</th>').join('')+'</tr></thead><tbody>'+
+   Object.entries(qLabels).filter(([k])=>qRows.some(x=>x[k]!=null)).map(([k,l])=>'<tr><td>'+l+'</td>'+qRows.map((x,i)=>'<td'+(i===qRows.length-1?' class="latest"':'')+'>'+fmt(x[k],kr&&['r','o','n','eps'].includes(k)?0:2)+'</td>').join('')+'</tr>').join('')+
+   '</tbody></table></div></section>';
+ }
+
  let kpiCard='';
  const k=business[t];
  if(k&&k.period===last(t).date){
   kpiCard='<section class="card"><div class="card-pad" style="padding-bottom:8px"><div class="card-head" style="margin-bottom:4px"><h2>사업 핵심 KPI</h2><span class="card-sub">'+esc(k.sector)+'</span></div><p style="margin:6px 0 0;font-size:.85rem;color:var(--text-secondary)">'+k.read+'</p></div>'+buildCompareTable(t,k.metrics,k.sources)+'</section>';
  }
- return trendCard+finCard+kpiCard;
+ return trendCard+liveFinCard+finCard+kpiCard;
 }
 
 // ==================== DETAIL STAGE RENDER ====================
@@ -1208,6 +1423,7 @@ function detail(){
  if(!t){D.innerHTML='<section class="card card-pad"><p style="margin:0;color:var(--text-muted)">좌측에서 종목을 선택해 분석을 시작하세요.</p></section>';return;}
  const b=last(t);
  if(db[t])extendHeatHistory(t);
+ fetchFundamentals(t);
  updateMobileBar(t,b);
 
  const tabs=[['trade','차트 · 매매'],['analysis','기업 · 분석'],['financial','재무 · KPI']];
@@ -1357,22 +1573,371 @@ function closeMoreMenu(){
  if(m)m.hidden=true;
  if(b)b.setAttribute('aria-expanded','false');
 }
-function pop(title,html){
+function pop(title,html,wide=false){
  if($('modalTitle'))$('modalTitle').textContent=title;
  if($('content'))$('content').innerHTML=html;
- $('modal')?.showModal?.();
+ const dlg=$('modal');
+ if(dlg?.classList)dlg.classList.toggle('modal-wide',!!wide);
+ dlg?.showModal?.();
 }
 function openGuideModal(){
  pop('지표 · 계산 가이드',
+  '<div class="guide-section"><h3>자동 수치 vs 정성 분석 분리</h3><p>주가·추세·재무 실적·컨센서스는 검증 가능한 최신 데이터로 자동 갱신되며, 정성 평가 점수와 투자 의견은 Cloudflare D1에 별도 저장됩니다. 실적이 새로 바뀌어도 기존 투자 의견을 덮어쓰지 않고 ‘분석 갱신 필요’ 배지만 표시합니다.</p></div>'+
   '<div class="guide-section"><h3>매수 관심 강조 기준</h3><p>종합점수 70점 이상 + 추세점수 60점 이상 + 주가 위치가 ‘상승 중 눌림’ 또는 ‘눌림 후 반등’인 종목을 좌측 목록에서 에메랄드 강조선으로 표시합니다.</p></div>'+
   '<div class="guide-section"><h3>추세점수 (100점)</h3><p>'+rule+'</p></div>'+
   '<div class="guide-section"><h3>주가 위치 7단계</h3>'+Object.entries(positionRules).map(([k,v])=>'<p><b>'+k+'</b> — '+v+'</p>').join('')+'</div>'+
   '<div class="guide-section"><h3>눌림 거래량 점수 (10점)</h3><p>'+volumeRule+'</p></div>'+
   '<div class="guide-section"><h3>손익비 계산기</h3><p>예상 손익비 = (목표가 − 진입가) ÷ (진입가 − 손절가). 3배 이상 상승 여력 충분, 2배 이상 매수 검토, 1.5배 이상 추가 눌림 대기, 1.5배 미만 손익비 부족으로 구분합니다.</p></div>');
 }
+
+function openAdminAuthModal(){
+ const saved=typeof sfGetAdminToken==='function'?sfGetAdminToken():'';
+ pop('관리자 인증 설정',
+  '<p style="margin:0 0 12px;font-size:.85rem;color:var(--text-secondary);line-height:1.55">종목별 정성 분석을 D1에 저장·수정하려면 관리자 인증키(<code>ADMIN_TOKEN</code>)가 필요합니다. 한 번 인증하면 이 브라우저에 저장됩니다.</p>'+
+  '<div id="authModalMsg" class="editor-msg"></div>'+
+  '<form id="adminAuthForm" class="add-form">'+
+   '<label>관리자 인증키<input id="adminTokenInput" type="password" autocomplete="current-password" value="'+esc(saved)+'" placeholder="ADMIN_TOKEN 입력"></label>'+
+   '<div style="display:flex;gap:8px;margin-top:4px">'+
+    (saved?'<button type="button" onclick="clearAdminAuth()">인증 해제</button>':'')+
+    '<button class="btn-primary" style="flex:1">인증 확인 및 저장</button>'+
+   '</div>'+
+  '</form>');
+ $('adminAuthForm').onsubmit=async ev=>{
+  ev.preventDefault();
+  const tok=($('adminTokenInput')?.value||'').trim();
+  const msg=$('authModalMsg');
+  if(!tok){if(msg){msg.className='editor-msg err';msg.textContent='인증키를 입력하세요.';}return;}
+  if(msg){msg.className='editor-msg';msg.textContent='인증 확인 중…';}
+  const r=await sfVerifyAdminToken(tok);
+  if(r.ok){
+   if(msg){msg.className='editor-msg ok';msg.textContent='인증이 완료되었습니다.';}
+   setTimeout(()=>$('modal')?.close?.(),600);
+  }else{
+   if(msg){msg.className='editor-msg err';msg.textContent=r.error||'인증키가 올바르지 않습니다.';}
+  }
+ };
+}
+function clearAdminAuth(){
+ sfSetAdminToken('');
+ const msg=$('authModalMsg');
+ if(msg){msg.className='editor-msg ok';msg.textContent='이 브라우저의 관리자 인증키를 삭제했습니다.';}
+ if($('adminTokenInput'))$('adminTokenInput').value='';
+}
+
+// ==================== ANALYSIS EDITOR & AI-JSON WORKFLOW ====================
+let editorTicker='',editorTab='form';
+
+function parseKpiLines(text){
+ return String(text||'').split('\n').map(l=>l.trim()).filter(Boolean).slice(0,15).map(line=>{
+  const parts=line.split('|').map(x=>x.trim());
+  return {name:parts[0]||'',value:parts[1]||'',note:parts.slice(2).join(' | ')};
+ }).filter(x=>x.name);
+}
+function formatKpiLines(kpis){
+ return (Array.isArray(kpis)?kpis:[]).map(x=>[x.name,x.value,x.note].filter((v,i)=>i<2||v).join(' | ')).join('\n');
+}
+function parseSourceLines(text){
+ return String(text||'').split('\n').map(l=>l.trim()).filter(Boolean).slice(0,12).map(line=>{
+  const parts=line.split('|').map(x=>x.trim());
+  if(parts.length>=2&&/^https:\/\//.test(parts[1]))return {label:parts[0]||'출처 링크',url:parts[1]};
+  if(/^https:\/\//.test(parts[0]))return {label:'출처 링크',url:parts[0]};
+  return null;
+ }).filter(Boolean);
+}
+function formatSourceLines(sources){
+ return (Array.isArray(sources)?sources:[]).map(s=>(s.label||'출처 링크')+' | '+s.url).join('\n');
+}
+
+function buildAiPrompt(t){
+ const a=getAnalysis(t),b=last(t),fd=liveFundamentals.get(t);
+ const latestQ=getLatestQuarterDate(t);
+ const qt=latestQuotes.get(t);
+ const price=qt?.price??b?.price;
+ const lines=[
+  '다음 종목을 스탁폴리오(Stockfolio) 정성 분석 포맷에 맞춰 분석하고, 반드시 아래 JSON 형식만 코드블록으로 출력해줘.',
+  '',
+  '[종목 기본 정보]',
+  '- 시장: '+(kr?'국내(KRX)':'미국(US)'),
+  '- 종목명 / 티커: '+autoHeading(t)+' ('+t+')',
+  '- 현재가/종가: '+(price!=null?rrPrice(price):'미확인')+(b?.ts!=null?' · 추세점수 '+b.ts+'점 · 주가 위치 '+b.entry?.label:''),
+  '- 최신 실적 기준 분기: '+(latestQ||'확인 필요'),
+  '- 오늘 날짜: '+new Date().toISOString().slice(0,10)
+ ];
+ if(db[t]){
+  const recent=db[t].rows.slice(-3);
+  lines.push('- 최근 3분기 실적: '+recent.map(r=>r.label+'(매출 '+fmt(r.r,1)+', 영업이익 '+fmt(r.o,1)+', OPM '+fmt(r.m,1)+'%)').join(' / '));
+ }else if(fd?.quarters?.length){
+  lines.push('- 최근 분기 실적: '+fd.quarters.slice(-3).map(r=>(r.label||r.date)+'(매출 '+fmt(r.r,1)+', 영업이익 '+fmt(r.o??r.ebit,1)+')').join(' / '));
+ }
+ if(fd?.consensus?.priceTargetMean!=null||fd?.consensus?.forwardPER!=null){
+  lines.push('- 검증 컨센서스: '+(fd.consensus.forwardPER!=null?'추정 PER '+fmt(fd.consensus.forwardPER,2)+'배, ':'')+(fd.consensus.priceTargetMean!=null?'목표주가 평균 '+rrPrice(fd.consensus.priceTargetMean):''));
+ }
+ if(a.status==='analyzed'){
+  lines.push('- 기존 분석 기준('+a.analysisDate+' / 실적 '+a.basisQuarter+'): '+a.summary);
+ }
+ lines.push(
+  '',
+  '[배점 규칙 (총 100점)]',
+  '1) 향후 실적 전망 및 컨센서스 변화 (0~25)',
+  '2) 사업 경쟁력·성장 지속성·사업 위험 (0~20)',
+  '3) 재무 건전성 및 수익성 (0~25)',
+  '4) 밸류에이션 및 시장 기대치 (0~20)',
+  '5) 실적 발표 및 이벤트 위험 (0~10)',
+  '',
+  '[응답 JSON 스키마 — 이 키만 사용]',
+  '```json',
+  JSON.stringify({
+   status:'analyzed',
+   analysisDate:new Date().toISOString().slice(0,10),
+   basisQuarter:latestQ||'2026-09-30',
+   sector:a.sector||'업종명',
+   scores:[20,16,20,14,7],
+   summary:'핵심 한 줄 요약',
+   opinion:'핵심 투자 의견 (3~5문장)',
+   next:'다음 실적 체크포인트',
+   risks:'핵심 리스크 요약',
+   notes:['1) 실적전망 근거','2) 사업경쟁력 근거','3) 재무건전성 근거','4) 밸류에이션 근거','5) 이벤트·리스크 근거'],
+   kpiSummary:'핵심 KPI 해석 요약',
+   kpis:[{name:'핵심 KPI명',value:'최신 수치',note:'해석'}],
+   sources:[{label:'공시 또는 IR 출처',url:'https://...'}]
+  },null,2),
+  '```'
+ );
+ return lines.join('\n');
+}
+
+function parseAiAnalysisJSON(raw){
+ const txt=String(raw||'').trim();
+ if(!txt)throw Error('JSON 내용을 붙여넣어 주세요.');
+ const fenced=txt.match(/```(?:json)?\s*([\s\S]*?)```/i);
+ let body=fenced?fenced[1].trim():txt;
+ if(!body.startsWith('{')){
+  const s=body.indexOf('{'),e=body.lastIndexOf('}');
+  if(s!==-1&&e>s)body=body.slice(s,e+1);
+ }
+ const obj=JSON.parse(body);
+ if(!obj||typeof obj!=='object'||Array.isArray(obj))throw Error('올바른 JSON 객체가 아닙니다.');
+ const out=emptyAnalysisObj();
+ if(Array.isArray(obj.scores)&&obj.scores.length===5){
+  out.scores=obj.scores.map((v,i)=>Math.max(0,Math.min(max[i],Math.round(Number(v||0)*10)/10)));
+ }
+ out.status=obj.status==='unanalyzed'?'unanalyzed':'analyzed';
+ out.analysisDate=normalizeIsoDate(obj.analysisDate||new Date().toISOString().slice(0,10));
+ out.basisQuarter=normalizeIsoDate(obj.basisQuarter||'');
+ out.sector=String(obj.sector||'').trim().slice(0,80);
+ out.summary=String(obj.summary||'').trim();
+ out.opinion=String(obj.opinion||'').trim();
+ out.next=String(obj.next||'').trim();
+ out.risks=String(obj.risks||obj.notes?.[4]||'').trim();
+ out.notes=Array.from({length:5},(_,i)=>String(obj.notes?.[i]||'').trim());
+ out.kpiSummary=String(obj.kpiSummary||'').trim();
+ out.kpis=Array.isArray(obj.kpis)?obj.kpis.filter(x=>x&&x.name).slice(0,15).map(x=>({name:String(x.name),value:String(x.value??''),note:String(x.note??'')})):[];
+ out.sources=Array.isArray(obj.sources)?obj.sources.map(s=>typeof s==='string'?{label:'출처 링크',url:s}:{label:String(s?.label||'출처 링크'),url:String(s?.url||'')}).filter(s=>/^https:\/\//.test(s.url)).slice(0,12):[];
+ return out;
+}
+
+function editorUpdateScoreTotal(){
+ const vals=Array.from({length:5},(_,i)=>Number($('edScore'+i)?.value));
+ const filled=vals.some((_,i)=>($('edScore'+i)?.value||'').trim()!=='');
+ const sum=filled?Math.round(vals.reduce((s,v)=>s+(Number.isFinite(v)?v:0),0)*10)/10:null;
+ if($('edScoreTotal'))$('edScoreTotal').textContent=sum!=null?sum+' / 100점':'미입력';
+}
+
+function switchEditorTab(tab){
+ editorTab=tab;
+ if($('edPaneForm'))$('edPaneForm').hidden=tab!=='form';
+ if($('edPaneAi'))$('edPaneAi').hidden=tab!=='ai';
+ if($('edTabForm'))$('edTabForm').className=tab==='form'?'on':'';
+ if($('edTabAi'))$('edTabAi').className=tab==='ai'?'on':'';
+}
+
+function populateEditorForm(a){
+ if($('edStatus'))$('edStatus').value=a.status==='unanalyzed'?'unanalyzed':'analyzed';
+ if($('edDate'))$('edDate').value=a.analysisDate||new Date().toISOString().slice(0,10);
+ if($('edQuarter'))$('edQuarter').value=a.basisQuarter||getLatestQuarterDate(editorTicker)||'';
+ if($('edSector'))$('edSector').value=a.sector||'';
+ for(let i=0;i<5;i++){
+  if($('edScore'+i))$('edScore'+i).value=Array.isArray(a.scores)&&a.scores[i]!=null?a.scores[i]:'';
+  if($('edNote'+i))$('edNote'+i).value=a.notes?.[i]||'';
+ }
+ if($('edSummary'))$('edSummary').value=a.summary||'';
+ if($('edOpinion'))$('edOpinion').value=a.opinion||'';
+ if($('edNext'))$('edNext').value=a.next||'';
+ if($('edRisks'))$('edRisks').value=a.risks||'';
+ if($('edKpiSummary'))$('edKpiSummary').value=a.kpiSummary||'';
+ if($('edKpis'))$('edKpis').value=formatKpiLines(a.kpis);
+ if($('edSources'))$('edSources').value=formatSourceLines(a.sources);
+ editorUpdateScoreTotal();
+}
+
+function readEditorForm(){
+ const status=$('edStatus')?.value||'analyzed';
+ const rawScores=Array.from({length:5},(_,i)=>($('edScore'+i)?.value||'').trim());
+ const hasAnyScore=rawScores.some(Boolean);
+ let scores=null;
+ if(hasAnyScore){
+  scores=rawScores.map((s,i)=>{
+   const n=Number(s===''?0:s);
+   if(!Number.isFinite(n)||n<0||n>max[i])throw Error(keys[i]+' 점수는 0~'+max[i]+' 사이로 입력하세요.');
+   return Math.round(n*10)/10;
+  });
+ }
+ return {
+  status,
+  analysisDate:normalizeIsoDate($('edDate')?.value||'')||'',
+  basisQuarter:normalizeIsoDate($('edQuarter')?.value||'')||'',
+  sector:($('edSector')?.value||'').trim(),
+  scores,
+  summary:($('edSummary')?.value||'').trim(),
+  opinion:($('edOpinion')?.value||'').trim(),
+  next:($('edNext')?.value||'').trim(),
+  risks:($('edRisks')?.value||'').trim(),
+  notes:Array.from({length:5},(_,i)=>($('edNote'+i)?.value||'').trim()),
+  kpiSummary:($('edKpiSummary')?.value||'').trim(),
+  kpis:parseKpiLines($('edKpis')?.value||''),
+  sources:parseSourceLines($('edSources')?.value||'')
+ };
+}
+
+function openAnalysisEditor(t,initialTab='form'){
+ editorTicker=t;
+ editorTab=initialTab;
+ const a=getAnalysis(t);
+ const latestQ=getLatestQuarterDate(t);
+ const needAuth=typeof sfAuthRequired==='boolean'&&sfAuthRequired&&!(typeof sfGetAdminToken==='function'&&sfGetAdminToken());
+ const shortKeys=['실적전망 (25)','사업경쟁 (20)','재무수익 (25)','밸류에이션 (20)','이벤트 (10)'];
+ const authBar='<div id="edAuthBar" class="auth-inline-bar"'+(needAuth?'':' hidden')+'>'+
+  '<span><b>관리자 인증</b> 저장하려면 인증키를 입력하세요:</span>'+
+  '<input id="edAdminToken" type="password" placeholder="ADMIN_TOKEN" value="'+esc(typeof sfGetAdminToken==='function'?sfGetAdminToken():'')+'">'+
+ '</div>';
+ const html=
+  '<div class="editor-tabs">'+
+   '<button type="button" id="edTabForm" class="'+(initialTab==='form'?'on':'')+'" onclick="switchEditorTab(\'form\')">직접 편집</button>'+
+   '<button type="button" id="edTabAi" class="'+(initialTab==='ai'?'on':'')+'" onclick="switchEditorTab(\'ai\')">AI 분석 요청 · JSON 반영</button>'+
+  '</div>'+
+  authBar+
+  '<div id="edMsg" class="editor-msg" aria-live="polite"></div>'+
+  '<div id="edPaneForm"'+(initialTab==='form'?'':' hidden')+'>'+
+   '<div class="editor-grid-3">'+
+    '<div class="editor-field"><label for="edStatus">분석 상태</label><select id="edStatus"><option value="analyzed">분석 완료</option><option value="unanalyzed">미분석</option></select></div>'+
+    '<div class="editor-field"><label for="edDate">분석일</label><input id="edDate" type="date"></div>'+
+    '<div class="editor-field"><label for="edQuarter">실적 기준 분기 '+(latestQ?'<button type="button" class="btn-ghost" style="padding:1px 6px;font-size:.7rem" onclick="$(\'edQuarter\').value=\''+latestQ+'\'">최신 적용</button>':'')+'</label><input id="edQuarter" type="text" placeholder="YYYY-MM-DD"></div>'+
+   '</div>'+
+   '<div class="editor-field"><label for="edSector">업종 / 섹터</label><input id="edSector" type="text" placeholder="예: 메모리 · HBM·서버 DRAM"></div>'+
+   '<div style="display:flex;justify-content:space-between;align-items:center;font-size:.8rem;font-weight:700;color:var(--text-secondary)"><span>정성 평가 점수 (5개 항목)</span><b id="edScoreTotal" style="color:var(--accent);font-family:var(--font-mono)">—</b></div>'+
+   '<div class="editor-scores-grid">'+shortKeys.map((lbl,i)=>'<div class="editor-score-box"><label for="edScore'+i+'">'+lbl+'</label><input id="edScore'+i+'" type="number" min="0" max="'+max[i]+'" step="0.5" oninput="editorUpdateScoreTotal()"></div>').join('')+'</div>'+
+   '<div class="editor-field"><label for="edSummary">핵심 한 줄 요약</label><input id="edSummary" type="text" placeholder="종목의 투자 핵심을 한 문장으로 요약"></div>'+
+   '<div class="editor-field"><label for="edOpinion">핵심 투자 의견</label><textarea id="edOpinion" rows="3" placeholder="실적 흐름, 경쟁력, 밸류에이션 종합 의견"></textarea></div>'+
+   '<div class="editor-grid-2">'+
+    '<div class="editor-field"><label for="edNext">다음 실적 체크포인트</label><textarea id="edNext" rows="3" placeholder="다음 분기 반드시 확인할 수치·이벤트"></textarea></div>'+
+    '<div class="editor-field"><label for="edRisks">핵심 리스크</label><textarea id="edRisks" rows="3" placeholder="하방 위험 및 주의 변수"></textarea></div>'+
+   '</div>'+
+   '<details style="margin:6px 0 12px;border:1px solid var(--border);border-radius:10px;padding:10px 12px"><summary style="cursor:pointer;font-size:.82rem;font-weight:700;color:var(--text-secondary)">5개 항목별 평가 근거 상세 편집</summary><div style="margin-top:10px">'+
+    keys.map((k,i)=>'<div class="editor-field"><label for="edNote'+i+'">'+(i+1)+'. '+k+'</label><textarea id="edNote'+i+'" rows="2"></textarea></div>').join('')+
+   '</div></details>'+
+   '<div class="editor-field"><label for="edKpiSummary">핵심 KPI 해석 요약</label><input id="edKpiSummary" type="text" placeholder="사업 핵심 KPI 추이 요약"></div>'+
+   '<div class="editor-grid-2">'+
+    '<div class="editor-field"><label for="edKpis">핵심 KPI 항목 <small style="font-weight:500">한 줄에 하나: 이름 | 값 | 메모</small></label><textarea id="edKpis" rows="3" placeholder="DRAM 매출 | 782,288 | 전사 매출의 74.8%"></textarea></div>'+
+    '<div class="editor-field"><label for="edSources">출처 링크 <small style="font-weight:500">한 줄에 하나: 라벨 | https://...</small></label><textarea id="edSources" rows="3" placeholder="DART 공시 | https://dart.fss.or.kr/..."></textarea></div>'+
+   '</div>'+
+   '<div class="editor-actions">'+
+    '<button type="button" class="btn-ghost" style="color:var(--danger)" onclick="resetAnalysisFromEditor()">미분석 초기화</button>'+
+    '<div style="display:flex;gap:8px"><button type="button" onclick="modal.close()">취소</button><button type="button" id="edSaveBtn" class="btn-primary" onclick="saveAnalysisFromEditor()">D1에 저장</button></div>'+
+   '</div>'+
+  '</div>'+
+  '<div id="edPaneAi"'+(initialTab==='ai'?'':' hidden')+'>'+
+   '<div class="ai-step-card">'+
+    '<h4>1단계 · GPT / Gemini용 분석 요청 프롬프트 복사</h4>'+
+    '<p>최신 주가·재무·컨센서스 수치와 스탁폴리오 JSON 스키마가 포함된 프롬프트입니다. 복사해서 ChatGPT나 Gemini에 붙여넣으세요. (별도 AI API 호출 없음)</p>'+
+    '<div class="editor-field" style="margin-bottom:8px"><textarea id="aiPromptArea" class="mono-area" readonly>'+esc(buildAiPrompt(t))+'</textarea></div>'+
+    '<button type="button" class="btn-primary" onclick="copyTextField(\'aiPromptArea\',\'프롬프트를 복사했습니다. GPT나 Gemini에 붙여넣으세요.\')">프롬프트 복사</button>'+
+   '</div>'+
+   '<div class="ai-step-card">'+
+    '<h4>2단계 · AI 응답 JSON 붙여넣기 → 편집 폼 자동 채우기</h4>'+
+    '<p>GPT나 Gemini가 돌려준 JSON(코드블록 포함 가능)을 아래에 붙여넣으면 점수와 분석 항목이 자동으로 채워집니다. 검토 후 ‘D1에 저장’을 누르세요.</p>'+
+    '<div class="editor-field" style="margin-bottom:8px"><textarea id="aiPasteArea" class="mono-area" placeholder="여기에 GPT/Gemini의 JSON 응답을 붙여넣으세요..."></textarea></div>'+
+    '<div style="display:flex;gap:8px;flex-wrap:wrap">'+
+     '<button type="button" class="btn-primary" onclick="applyAiJsonToEditor()">편집 폼에 반영하기</button>'+
+     '<button type="button" onclick="copyCurrentAnalysisJson()">현재 분석 JSON 복사</button>'+
+    '</div>'+
+   '</div>'+
+  '</div>';
+ pop(autoHeading(t)+' ('+t+') 정성 분석 관리',html,true);
+ populateEditorForm(a);
+}
+
+async function copyTextField(id,okText){
+ const val=$(id)?.value||'';
+ const msg=$('edMsg');
+ try{
+  if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(val);
+  else{$(id)?.select?.();document.execCommand?.('copy');}
+  if(msg){msg.className='editor-msg ok';msg.textContent=okText;}
+ }catch{
+  if(msg){msg.className='editor-msg err';msg.textContent='복사 권한이 없습니다. 텍스트를 직접 선택해 복사해 주세요.';}
+ }
+}
+async function copyCurrentAnalysisJson(){
+ const payload=JSON.stringify(getAnalysis(editorTicker),null,2);
+ const msg=$('edMsg');
+ try{
+  if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(payload);
+  if(msg){msg.className='editor-msg ok';msg.textContent='현재 분석 JSON을 복사했습니다.';}
+ }catch{
+  if($('aiPasteArea'))$('aiPasteArea').value=payload;
+  if(msg){msg.className='editor-msg ok';msg.textContent='아래 입력창에 현재 JSON을 채워 넣었습니다.';}
+ }
+}
+function applyAiJsonToEditor(){
+ const msg=$('edMsg');
+ try{
+  const parsed=parseAiAnalysisJSON($('aiPasteArea')?.value||'');
+  if(!parsed.basisQuarter)parsed.basisQuarter=getLatestQuarterDate(editorTicker)||'';
+  populateEditorForm(parsed);
+  switchEditorTab('form');
+  if(msg){msg.className='editor-msg ok';msg.textContent='AI 분석 JSON을 폼에 반영했습니다. 내용을 확인한 뒤 ‘D1에 저장’을 눌러주세요.';}
+ }catch(e){
+  if(msg){msg.className='editor-msg err';msg.textContent='JSON 해석 실패: '+(e?.message||'형식을 확인해 주세요.');}
+ }
+}
+async function saveAnalysisFromEditor(){
+ const msg=$('edMsg'),btn=$('edSaveBtn');
+ let payload;
+ try{payload=readEditorForm();}
+ catch(e){if(msg){msg.className='editor-msg err';msg.textContent=e.message;}return;}
+ const cur=getAnalysis(editorTicker);
+ const tokOverride=($('edAdminToken')?.value||'').trim()||undefined;
+ if(btn)btn.disabled=true;
+ if(msg){msg.className='editor-msg';msg.textContent='Cloudflare D1에 저장 중…';}
+ const res=await sfSaveAnalysis(editorTicker,payload,cur.rev||undefined,tokOverride);
+ if(btn)btn.disabled=false;
+ if(res.ok){
+  applyAnalysisScores(editorTicker);
+  render();
+  if(msg){msg.className='editor-msg ok';msg.textContent='D1에 저장되었습니다. PC·모바일에 동일하게 반영됩니다.';}
+  setTimeout(()=>$('modal')?.close?.(),600);
+ }else{
+  if(res.code===401&&$('edAuthBar'))$('edAuthBar').hidden=false;
+  if(msg){msg.className='editor-msg err';msg.textContent=res.error||'저장에 실패했습니다.';}
+ }
+}
+async function resetAnalysisFromEditor(){
+ if(!confirm('이 종목의 정성 분석과 점수를 미분석 상태로 초기화할까요?'))return;
+ const msg=$('edMsg'),tokOverride=($('edAdminToken')?.value||'').trim()||undefined;
+ const res=await sfResetAnalysis(editorTicker,tokOverride);
+ if(res.ok){
+  applyAnalysisScores(editorTicker);
+  render();
+  $('modal')?.close?.();
+ }else{
+  if(res.code===401&&$('edAuthBar'))$('edAuthBar').hidden=false;
+  if(msg){msg.className='editor-msg err';msg.textContent=res.error||'초기화에 실패했습니다.';}
+ }
+}
+
 function openAddModal(){
  pop((kr?'국내':'미국')+' 관심종목 추가',
-  '<p style="margin:0 0 10px;font-size:.86rem;color:var(--text-secondary)">종목명이나 티커로 검색해 추가하세요. 주식과 ETF 모두 실시간 시세·차트·손익비를 자동 연동합니다.</p>'+
+  '<p style="margin:0 0 10px;font-size:.86rem;color:var(--text-secondary)">종목명이나 티커로 검색해 추가하세요. 추가 시 D1 정성 분석 저장 공간이 자동 생성(미분석)되며, 시세·차트·실적은 자동 연동됩니다.</p>'+
   '<input id="stockSearch" style="width:100%" type="search" autocomplete="off" placeholder="'+(kr?'예: 삼성전자, KODEX 200':'예: 엔비디아, NVDA, QQQ')+'" oninput="onStockSearch(this.value)">'+
   '<div id="stockResults" class="search-results"></div>'+
   '<form id="form" class="add-form">'+
@@ -1390,7 +1955,9 @@ function openAddModal(){
   if(!Object.hasOwn(db,t)&&n)state.labels[t]=n.replace(/[^가-힣ㄱ-ㅎa-zA-Z0-9 &.()_-]/g,'').trim();
   if(!Object.hasOwn(db,t)&&!state.extra.includes(t))state.extra.push(t);
   state.out=state.out.filter(x=>x!==t);
-  sfSaveWatch();chosen=t;$('modal').close();switchTab(false);
+  sfSaveWatch();
+  if(typeof sfEnsureAnalysisSlot==='function')sfEnsureAnalysisSlot(t);
+  chosen=t;$('modal').close();switchTab(false);
  };
  $('ticker').oninput=()=>$('ticker').setCustomValidity('');
 }
@@ -1427,20 +1994,25 @@ function previewCompany(){
 
 // ==================== CSV EXPORT ====================
 function autoCSV(data,t){
- const d=autoData.get(t),b=d?.b;
+ const d=autoData.get(t),b=d?.b,a=getAnalysis(t);
  if(!d?.quarters?.length){data.push([t,autoMsg(t)]);return;}
  for(const r of d.quarters){
   const row=Array(data[0].length).fill('');
   row[0]=t;row[1]=r.date;
   for(const k of ['r','o','m',...(kr?['eps','roe']:[])])row[3+Object.keys(fields).indexOf(k)]=r[k]??'';
-  if(r===d.quarters.at(-1)&&b){row[data[0].indexOf('추세점수')]=b.ts;row[data[0].indexOf('주가 위치')]=b.entry.label;row[data[0].findIndex(s=>s.startsWith('종가 '))]=b.price;}
+  if(r===d.quarters.at(-1)&&b){
+   const sc=getAnalysisScore(t);
+   if(sc!=null){row[data[0].indexOf('현재 종합점수')]=sc;}
+   row[data[0].indexOf('추세점수')]=b.ts;row[data[0].indexOf('주가 위치')]=b.entry.label;row[data[0].findIndex(s=>s.startsWith('종가 '))]=b.price;
+   if(a.status==='analyzed'){row[data[0].indexOf('기업 평가 의견')]=a.summary;row[data[0].indexOf('판단 근거')]=a.opinion;row[data[0].indexOf('다음 실적에서 볼 점')]=a.next;}
+  }
   row[data[0].indexOf('SEC 원문')]=autoSource(t);
   data.push(row);
  }
 }
 function downloadCSV(){
  const data=[['티커','회계분기','종료일',...Object.values(fields),'현재 종합점수',...keys,'최근 선행 PER','추세점수','방향','종가 '+Object.values(market).map(b=>b.at(-1).t).sort().at(-1),...trendNames,'주가 위치','눌림 거래량 점수(10)','최근 3일 평균 거래량(주)','직전 20일 평균 거래량(주)','직전 3일 평균 거래량(주)','20일선 대비(%)','60일선 대비(%)','기업 평가 의견','판단 근거','다음 실적에서 볼 점','SEC 원문','영업현금흐름 ($M)','KPI 1','값 1','KPI 2','값 2','KPI 3','값 3',...(kr?Array.from({length:6},(_,i)=>['KPI '+(i+4),'값 '+(i+4)]).flat():[]),'KPI 출처','핵심 조건 충족 수','성장 가속','수익성 개선','컨센서스','FY2027 EPS 60일 전','FY2027 EPS 30일 전','FY2027 EPS 현재','EPS 30일 변화율 (%)','EPS 60일 변화율 (%)','향후 12개월 예상 EPS 성장률 (%)']];
- for(const t of shown)if(db[t])for(const r of db[t].rows)data.push([t,r.label,r.date,...Object.keys(fields).map(k=>typeof r[k]==='number'?+r[k].toFixed(4):r[k]),r.score??'',...(r.parts||Array(5).fill('')),r.pe??'',r.ts??'',r.direction??'',r.price??'',...(r.values?.map(v=>v.toFixed(2))||Array(trendNames.length).fill('')),r.entry?.label??'',r.dipVol?.score??'',...['recent','long','short'].map(k=>r.dipVol?.[k].toFixed(2)??''),r.entry?.gap.toFixed(2)??'',r.entry?.gap60.toFixed(2)??'',...(r.entry?companyViews[t]:Array(3).fill('')),r.url,r.c,...exportMetrics(t,r),...(r.focus?[r.focus.count,r.focus.accel?'충족':'미충족',r.focus.improve?'충족':'미충족',r.focus.rev.name,...estimates[t].est,...[r.focus.rev.d30,r.focus.rev.d60,r.focus.expected].map(v=>typeof v==='number'?v.toFixed(2):v)]:Array(10).fill(''))]);else autoCSV(data,t);
+ for(const t of shown)if(db[t]){const a=getAnalysis(t);for(const r of db[t].rows)data.push([t,r.label,r.date,...Object.keys(fields).map(k=>typeof r[k]==='number'?+r[k].toFixed(4):r[k]),r.score??'',...(r.parts||Array(5).fill('')),r.pe??'',r.ts??'',r.direction??'',r.price??'',...(r.values?.map(v=>v.toFixed(2))||Array(trendNames.length).fill('')),r.entry?.label??'',r.dipVol?.score??'',...['recent','long','short'].map(k=>r.dipVol?.[k].toFixed(2)??''),r.entry?.gap.toFixed(2)??'',r.entry?.gap60.toFixed(2)??'',...(r.entry?[a.summary,a.opinion,a.next]:Array(3).fill('')),r.url,r.c,...exportMetrics(t,r),...(r.focus?[r.focus.count,r.focus.accel?'충족':'미충족',r.focus.improve?'충족':'미충족',r.focus.rev.name,...estimates[t].est,...[r.focus.rev.d30,r.focus.rev.d60,r.focus.expected].map(v=>typeof v==='number'?v.toFixed(2):v)]:Array(10).fill(''))]);}else autoCSV(data,t);
  if(kr){data[0]=data[0].map(h=>h.replace('티커','종목코드').replace('SEC','DART').replace('($M)','(억 원)').replace('60일 전','3개월 전').replace('30일 전','1개월 전').replace('30일 변화율','1개월 변화율').replace('60일 변화율','3개월 변화율'));data[0].splice(1,0,'종목명');for(const r of data.slice(1)){const t=r[0];r.splice(1,0,krTitle(t));r[0]='\t'+t;}}
  const a=document.createElement('a');
  a.href=URL.createObjectURL(new Blob(['\ufeff'+data.map(x=>x.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n')],{type:'text/csv'}));
