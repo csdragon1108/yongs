@@ -1955,6 +1955,11 @@ dialog.modal.modal-wide {
     box-shadow: var(--shadow-sm);
   }
   .mobile-back-btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     padding: 6px 10px;
     border-radius: 9px;
     font-size: 0.84rem;
@@ -1962,7 +1967,18 @@ dialog.modal.modal-wide {
     background: var(--surface-muted);
     border-color: transparent;
   }
+  #mobileBarTitle {
+    flex: 1;
+    min-width: 0;
+    font-weight: 800;
+    font-size: 0.92rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .mobile-bar-price {
+    flex-shrink: 0;
+    white-space: nowrap;
     text-align: right;
     font-size: 0.86rem;
     font-weight: 800;
