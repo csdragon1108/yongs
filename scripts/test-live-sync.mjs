@@ -107,7 +107,14 @@ vm.runInNewContext(init + `;
   }
 
   // Test interactive chart: KR integer ticks, plan overlay lines, short <60 series safety, span/view switch
+  const emptyChart = renderInteractiveChart('000660');
+  assert(emptyChart.includes('진입') && !emptyChart.includes('목표') && !emptyChart.includes('손절'));
+  chosen='000660';
+  rrEdit('target','1600000');rrEdit('manual','900000');
   const chartHtml = renderInteractiveChart('000660');
+  rrPreview('up',7);rrPreview('down',1.5);
+  assert.equal(renderInteractiveChart('000660'),chartHtml);
+  rrReset();
   assert(chartHtml.includes('id="mainChartSvg"'), 'Interactive chart SVG expected');
   assert(chartHtml.includes('목표') && chartHtml.includes('진입') && chartHtml.includes('손절'), 'Plan lines should render on chart');
   assert(!/\\.00</.test(chartHtml), 'KR interactive chart should format integers');
